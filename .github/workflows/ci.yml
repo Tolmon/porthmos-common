@@ -24,3 +24,62 @@ jobs:
             echo "common must not depend on a consumer or a UI crate"
             exit 1
           fi
+
+  downstream:
+    # Does the desktop still build with this pull request's crates in place of the tagged ones?
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: common
+      - uses: actions/checkout@v7
+        with:
+          repository: Tolmon/porthmos
+          ref: development
+          path: desktop
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Check the desktop against this pull request
+        id: check
+        run: common/scripts/downstream.sh common desktop
+      - uses: actions/checkout@v7
+        if: failure() && steps.check.conclusion == 'failure'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - name: Check the desktop against the base branch
+        if: failure() && steps.check.conclusion == 'failure'
+        run: |
+          git -C desktop checkout -q Cargo.lock
+          if common/scripts/downstream.sh base desktop; then
+            echo "::error::This pull request breaks the desktop: development builds against the base branch but not against these changes."
+          else
+            echo "::error::The desktop's development branch does not build against the base branch either, so it was already broken before this pull request."
+          fi
+
+  semver:
+    # A breaking change needs a version bump (for 0.x, the minor) in the same pull request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+      - name: Compare the public API with the latest release
+        run: |
+          tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          packages=()
+          for manifest in porthmos-*/Cargo.toml; do
+            # a crate added since the release has nothing to compare with
+            if git cat-file -e "$tag:$manifest" 2>/dev/null; then packages+=(-p "${manifest%/Cargo.toml}"); fi
+          done
+          echo "baseline: $tag"
+          cargo semver-checks --baseline-rev "$tag" "${packages[@]}"
