@@ -78,6 +78,8 @@ jobs:
           tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
           packages=()
           for manifest in porthmos-*/Cargo.toml; do
+            # porthmos-exec as released in v0.4.0 does not build outside its own tests
+            if [ "$tag:$manifest" = v0.4.0:porthmos-exec/Cargo.toml ]; then continue; fi
             # a crate added since the release has nothing to compare with
             if git cat-file -e "$tag:$manifest" 2>/dev/null; then packages+=(-p "${manifest%/Cargo.toml}"); fi
           done
