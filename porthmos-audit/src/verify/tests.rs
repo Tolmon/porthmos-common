@@ -15,7 +15,7 @@ fn entry(number: u64) -> Entry {
     Entry {
         actor: Actor::System,
         action: "probe".into(),
-        connection: String::new(),
+        server: String::new(),
         environment: String::new(),
         outcome: Outcome::Ok,
         summary: format!("record {number}"),
@@ -182,7 +182,7 @@ fn break_record(seq: u64, prev: &str, at_line: u64, time: DateTime<Utc>) -> Reco
     let entry = Entry {
         actor: Actor::System,
         action: "chain_break".into(),
-        connection: String::new(),
+        server: String::new(),
         environment: String::new(),
         outcome: Outcome::Failed,
         summary: format!("first broken line: {at_line}"),
@@ -284,7 +284,7 @@ fn reading_gives_the_newest_records_first_and_the_verdict() {
         let entry = crate::Entry {
             actor: crate::Actor::User,
             action: name.to_string(),
-            connection: String::new(),
+            server: String::new(),
             environment: String::new(),
             outcome: crate::Outcome::Ok,
             summary: String::new(),

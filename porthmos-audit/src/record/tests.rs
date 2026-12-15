@@ -10,7 +10,7 @@ fn entry() -> Entry {
     Entry {
         actor: Actor::User,
         action: "list_services".into(),
-        connection: "prod-web-1".into(),
+        server: "prod-web-1".into(),
         environment: "prod".into(),
         outcome: Outcome::Ok,
         summary: "listed 4 services".into(),

@@ -62,7 +62,7 @@ pub enum Outcome {
 pub struct Entry {
     pub actor: Actor,
     pub action: String,
-    pub connection: String,
+    pub server: String,
     pub environment: String,
     pub outcome: Outcome,
     pub summary: String,
@@ -175,7 +175,7 @@ pub fn seal(entry: Entry, seq: u64, time: DateTime<Utc>, prev: &str) -> Result<R
         time,
         actor: entry.actor,
         action: entry.action,
-        connection: entry.connection,
+        connection: entry.server,
         environment: entry.environment,
         outcome: entry.outcome,
         summary: entry.summary,

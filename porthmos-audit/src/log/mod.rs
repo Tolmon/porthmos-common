@@ -93,7 +93,7 @@ fn chain_break_entry(first_broken_line: u64) -> Entry {
     Entry {
         actor: Actor::System,
         action: CHAIN_BREAK.to_string(),
-        connection: String::new(),
+        server: String::new(),
         environment: String::new(),
         outcome: Outcome::Failed,
         summary: format!("first broken line: {first_broken_line}"),
@@ -107,7 +107,7 @@ fn rotation_entry() -> Entry {
     Entry {
         actor: Actor::System,
         action: ROTATE.to_string(),
-        connection: String::new(),
+        server: String::new(),
         environment: String::new(),
         outcome: Outcome::Ok,
         summary: "continues from the previous log file".to_string(),

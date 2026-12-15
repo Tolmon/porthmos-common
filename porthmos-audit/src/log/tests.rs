@@ -17,7 +17,7 @@ fn entry(number: usize) -> Entry {
     Entry {
         actor: Actor::Agent("diagnostics".into()),
         action: "list_services".into(),
-        connection: "prod-web-1".into(),
+        server: "prod-web-1".into(),
         environment: "prod".into(),
         outcome: Outcome::Ok,
         summary: format!("call {number}"),
