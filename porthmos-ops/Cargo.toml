@@ -1,0 +1,11 @@
+[package]
+name = "porthmos-ops"
+description = "The operation and permission model shared by the desktop and the Node: who is asking, what for, and what is allowed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

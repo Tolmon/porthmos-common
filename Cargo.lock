@@ -315,6 +315,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "porthmos-ops"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "porthmos-redact"
 version = "0.2.0"
 dependencies = [
