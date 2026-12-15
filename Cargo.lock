@@ -317,7 +317,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "porthmos-audit"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "serde",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-error"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-exec"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "porthmos-error",
@@ -347,14 +347,14 @@ dependencies = [
 
 [[package]]
 name = "porthmos-log"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "porthmos-ops"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-redact"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "regex",
 ]
