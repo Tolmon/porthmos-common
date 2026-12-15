@@ -43,3 +43,10 @@ fn display_names_code_target_and_cause() {
 fn warn_emits_without_a_subscriber() {
     full().warn();
 }
+
+#[test]
+fn the_released_wire_shape_still_deserialises() {
+    // A released fixture is never edited; a new shape gets a new file beside it.
+    let json = include_str!("../fixtures/v1.json");
+    assert_eq!(serde_json::from_str::<Error>(json).unwrap(), full());
+}
