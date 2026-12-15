@@ -26,7 +26,22 @@ pub struct Subject {
     pub roles: Vec<String>,
 }
 
+/// The role of the person who owns the machine the app runs on. Its grant is the desktop's to define.
+pub const OWNER_ROLE: &str = "owner";
+
 impl Subject {
+    pub fn user(id: impl Into<String>) -> Self {
+        Self::new(SubjectKind::User, id)
+    }
+
+    pub fn agent(id: impl Into<String>) -> Self {
+        Self::new(SubjectKind::Agent, id)
+    }
+
+    pub fn system() -> Self {
+        Self::new(SubjectKind::System, "system")
+    }
+
     pub fn new(kind: SubjectKind, id: impl Into<String>) -> Self {
         Self { kind, id: id.into(), on_behalf_of: None, device: None, roles: Vec::new() }
     }
@@ -64,7 +79,9 @@ mod tests {
 
     #[test]
     fn the_label_names_kind_and_id() {
-        assert_eq!(Subject::new(SubjectKind::Agent, "ops").label(), "agent:ops");
+        assert_eq!(Subject::agent("ops").label(), "agent:ops");
+        assert_eq!(Subject::system().label(), "system:system");
+        assert_eq!(Subject::user("ann").label(), "user:ann");
         assert_eq!(Subject::new(SubjectKind::ApiClient, "ab12").label(), "api_client:ab12");
     }
 
