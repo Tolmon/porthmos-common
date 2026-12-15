@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Dependency boundaries
+        run: |
+          # common never depends on a consumer, and holds no UI crate
+          if cargo tree --workspace -e normal | grep -qE 'porthmos-(core|gui|ui|broker|vfs|ssh|term|agent|provider)|iced'; then
+            echo "common must not depend on a consumer or a UI crate"
+            exit 1
+          fi
