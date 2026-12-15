@@ -1,0 +1,16 @@
+[package]
+name = "porthmos-exec"
+description = "The Exec boundary: run a command and the privilege it needs, locally or through a fake for tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+porthmos-error = { path = "../porthmos-error" }
+porthmos-ops = { path = "../porthmos-ops" }
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "time"] }
