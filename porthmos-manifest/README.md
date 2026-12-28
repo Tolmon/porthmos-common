@@ -81,6 +81,16 @@ These are refused as plaintext secrets:
 This is pattern matching. A password in an innocently named variable, or in a comment at the end of a line, can
 pass. Removing a secret from the file does not remove it from git history: change the secret.
 
+## What is on the servers
+
+`Inventory` holds what discovery found on each host. It is not part of the repository. Every resource has an
+`Owner`: installed by Porthmos (for one manifest entry), discovered, managed by something else, or unknown.
+`may_change` allows a change only to what Porthmos installed for that same entry, or to a name that is free on
+a host where that kind of resource was listed. `relate` records that a resource uses another, as confirmed or
+inferred, and `chain` follows those from a route to its container and certificate.
+
+Nothing fills an inventory or calls `may_change` yet: discovery and planning are not built.
+
 ## Versioning
 
 `format` covers the whole repository. Any new field raises it. A reader refuses a format newer than it knows.
