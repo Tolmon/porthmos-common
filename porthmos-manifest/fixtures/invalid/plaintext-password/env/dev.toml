@@ -1,0 +1,5 @@
+[apps.web]
+image = "shop:1"
+hosts = ["web1"]
+[apps.web.env]
+DB_PASSWORD = "hunter2-not-real"

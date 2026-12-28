@@ -1,0 +1,6 @@
+format = 1
+name = "shop"
+hosts = ["web1"]
+
+[environments.dev]
+drfit = "report"

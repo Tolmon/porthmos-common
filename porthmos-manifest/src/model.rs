@@ -1,0 +1,182 @@
+use std::{collections::BTreeMap, num::NonZeroU16};
+
+use serde::Deserialize;
+
+/// A validated manifest repository: one project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    /// The project name.
+    pub name: String,
+    /// Logical host names. How to reach one is in each user's own profile, never in git.
+    pub hosts: Vec<String>,
+    /// The declared environments by name.
+    pub environments: BTreeMap<String, Environment>,
+}
+
+/// One environment: its policy from `project.toml` and its contents from `env/<name>.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Environment {
+    /// Whether a change is applied without asking.
+    pub apply: Apply,
+    /// What happens when a host no longer matches the manifest.
+    pub drift: Drift,
+    /// Blueprints applied, by name.
+    pub blueprints: BTreeMap<String, Blueprint>,
+    /// Apps, by name.
+    pub apps: BTreeMap<String, App>,
+    /// Routes, by public host name.
+    pub routes: BTreeMap<String, Route>,
+}
+
+/// The apply policy. `ask` unless written out; production may not use `auto`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Apply {
+    /// A person approves the plan.
+    #[default]
+    Ask,
+    /// The plan is applied as it arrives.
+    Auto,
+}
+
+/// The drift policy. `report` unless written out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Drift {
+    /// Drift is shown.
+    #[default]
+    Report,
+    /// Drift is undone.
+    Correct,
+}
+
+/// A blueprint applied to hosts.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blueprint {
+    /// Hosts it applies to.
+    pub hosts: Vec<String>,
+    /// `builtin:<name>`, or `blueprints/<name>.toml` in this repository.
+    pub source: String,
+    /// The blueprint version.
+    pub version: u32,
+}
+
+/// An app.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct App {
+    /// The image to run.
+    pub image: String,
+    /// Hosts it runs on.
+    pub hosts: Vec<String>,
+    /// Ports it takes on each of those hosts.
+    #[serde(default)]
+    pub ports: Vec<NonZeroU16>,
+    /// Environment variables.
+    #[serde(default)]
+    pub env: BTreeMap<String, EnvValue>,
+    /// Secrets delivered as files, by file name. Every value is a secret reference.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+}
+
+/// The value of an environment variable.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum EnvValue {
+    /// Text, or a secret reference (see [`SecretRef::parse`]).
+    Text(String),
+    /// `{ plain = "..." }`: the writer says a secret-looking name holds no secret.
+    Plain(Plain),
+}
+
+/// The explicit "this is not a secret" form.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plain {
+    /// The value.
+    pub plain: String,
+}
+
+/// A route from a public host name to an app of the same environment.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    /// The app.
+    pub app: String,
+    /// The app's port.
+    pub port: NonZeroU16,
+    /// TLS handling.
+    #[serde(default)]
+    pub tls: Tls,
+}
+
+/// TLS handling of a route.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tls {
+    /// A certificate is obtained and renewed.
+    #[default]
+    Auto,
+    /// No TLS.
+    Off,
+}
+
+/// The parts of `secret://<project>/<environment>/<name>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecretRef<'a> {
+    /// The project.
+    pub project: &'a str,
+    /// The environment.
+    pub environment: &'a str,
+    /// The secret's name.
+    pub name: &'a str,
+}
+
+impl<'a> SecretRef<'a> {
+    /// Parses a whole string. A reference inside a longer value is not a reference.
+    pub fn parse(text: &'a str) -> Option<SecretRef<'a>> {
+        let mut parts = text.strip_prefix("secret://")?.split('/');
+        let reference = SecretRef { project: parts.next()?, environment: parts.next()?, name: parts.next()? };
+        let valid = [reference.project, reference.environment, reference.name].into_iter().all(is_name);
+        (valid && parts.next().is_none()).then_some(reference)
+    }
+}
+
+// Project, environment, host, app, blueprint, file and secret names. Safe as a path segment.
+pub(crate) fn is_name(text: &str) -> bool {
+    (1..=63).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Project {
+    #[allow(dead_code)] // read before the schema is applied
+    pub format: i64,
+    pub name: String,
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub environments: BTreeMap<String, Policy>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Policy {
+    #[serde(default)]
+    pub apply: Apply,
+    #[serde(default)]
+    pub drift: Drift,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EnvFile {
+    #[serde(default)]
+    pub blueprints: BTreeMap<String, Blueprint>,
+    #[serde(default)]
+    pub apps: BTreeMap<String, App>,
+    #[serde(default)]
+    pub routes: BTreeMap<String, Route>,
+}

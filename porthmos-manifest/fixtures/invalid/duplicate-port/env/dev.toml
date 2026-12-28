@@ -1,0 +1,8 @@
+[apps.web]
+image = "shop:1"
+hosts = ["web1"]
+ports = [8080]
+[apps.api]
+image = "api:1"
+hosts = ["web1"]
+ports = [8080]

@@ -1,0 +1,3 @@
+[apps.web]
+image = "shop:1"
+hosts = ["web9"]
