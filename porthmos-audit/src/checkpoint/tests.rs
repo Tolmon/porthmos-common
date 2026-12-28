@@ -49,3 +49,33 @@ fn a_checkpoint_fails_on_a_broken_log() {
     fs::write(&path, text).unwrap();
     assert!(!checkpoint.verify(&path, KEY).unwrap());
 }
+
+#[test]
+fn a_checkpoint_fails_when_a_record_before_it_is_removed_and_the_damage_is_marked_as_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let log = AuditLog::open(&path, Utc::now).unwrap();
+    log.append(entry("one")).unwrap();
+    log.append(entry("two")).unwrap();
+    let signed = log.append(entry("three")).unwrap();
+    let checkpoint = Checkpoint::sign(&signed, KEY);
+    let text = fs::read_to_string(&path).unwrap();
+    let kept: Vec<&str> = text.lines().enumerate().filter(|(index, _)| *index != 1).map(|(_, line)| line).collect();
+    let marker = Entry::new(Actor::System, "chain_break", Outcome::Failed);
+    let marker = seal(marker, signed.seq + 1, Utc::now(), &signed.hash).unwrap();
+    fs::write(&path, format!("{}\n{}\n", kept.join("\n"), marker.to_line())).unwrap();
+    assert!(matches!(crate::verify(&path).unwrap(), crate::Verdict::Recovered { .. }));
+    assert!(!checkpoint.verify(&path, KEY).unwrap());
+}
+
+#[test]
+fn a_checkpoint_fails_when_the_oldest_records_are_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let log = AuditLog::open(&path, Utc::now).unwrap();
+    log.append(entry("one")).unwrap();
+    let checkpoint = Checkpoint::sign(&log.append(entry("two")).unwrap(), KEY);
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{}\n", text.lines().nth(1).unwrap())).unwrap();
+    assert!(!checkpoint.verify(&path, KEY).unwrap());
+}
