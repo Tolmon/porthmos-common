@@ -111,7 +111,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo package -p porthmos-error -p porthmos-redact -p porthmos-shell-risk
+      - run: cargo package -p porthmos-audit -p porthmos-redact -p porthmos-shell-risk
       - run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
