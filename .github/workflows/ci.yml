@@ -26,22 +26,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - name: Dependency boundaries
-        run: |
-          # common never depends on a consumer, and holds no UI crate
-          if cargo tree --workspace -e normal | grep -qE 'porthmos-(core|gui|ui|broker|vfs|ssh|term|agent|provider)|iced'; then
-            echo "common must not depend on a consumer or a UI crate"
-            exit 1
-          fi
-          # exec is a low-level crate: the permission model sits above it
-          if cargo tree -p porthmos-exec -e normal | grep -q porthmos-ops; then
-            echo "porthmos-exec must not depend on porthmos-ops"
-            exit 1
-          fi
-          # api is the wire contract: it runs nothing
-          if cargo tree -p porthmos-api -e normal | grep -q porthmos-exec; then
-            echo "porthmos-api must not depend on porthmos-exec"
-            exit 1
-          fi
+        run: python3 scripts/layers.py
 
   downstream:
     # Does the desktop still build with this pull request's crates in place of the tagged ones?
