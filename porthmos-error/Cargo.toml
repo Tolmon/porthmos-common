@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+publish = false
 readme = "README.md"
 keywords = ["error", "error-codes", "serde"]
 categories = ["rust-patterns"]
