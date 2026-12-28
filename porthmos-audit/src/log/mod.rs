@@ -4,19 +4,45 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use serde_json::json;
 
 use crate::record::{Actor, Entry, EntryError, GENESIS, Outcome, Record, seal};
 use crate::verify::{ROTATE, Verdict, read_record, scan, verify};
 
 const BLOCK_BYTES: u64 = 4096;
-const MAX_LINE_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_LINE_BYTES: usize = 64 * 1024;
 const CHAIN_BREAK: &str = "chain_break";
-const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
-pub(crate) const KEPT_FILES: usize = 5;
+/// When to start a new file, and how many old ones to keep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Rotation {
+    /// The file is rotated before an append once it has reached this size.
+    pub max_bytes: u64,
+    /// How many rotated files (`log.1`, `log.2`, ...) to keep. At least one is always kept.
+    pub kept_files: usize,
+}
 
+impl Rotation {
+    /// Rotate at `max_bytes` and keep `kept_files` old files.
+    pub fn new(max_bytes: u64, kept_files: usize) -> Rotation {
+        Rotation { max_bytes, kept_files }
+    }
+}
+
+impl Default for Rotation {
+    /// 10 MiB and 5 old files.
+    fn default() -> Rotation {
+        Rotation::new(10 * 1024 * 1024, 5)
+    }
+}
+
+/// Why an append failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum AuditError {
+    /// The entry was refused.
     Entry(EntryError),
+    /// The file could not be read, written or locked.
     Io(std::io::Error),
 }
 
@@ -46,7 +72,7 @@ impl From<std::io::Error> for AuditError {
 struct Inner {
     path: PathBuf,
     clock: fn() -> DateTime<Utc>,
-    max_bytes: u64,
+    rotation: Rotation,
 }
 
 pub(crate) fn numbered(path: &Path, number: usize) -> PathBuf {
@@ -72,6 +98,11 @@ pub(crate) fn lock_path(path: &Path) -> PathBuf {
     suffixed(path, "lock")
 }
 
+/// An append-only log in one JSON-lines file. Cloning is cheap; clones and other processes appending to the
+/// same file take turns through a lock file.
+///
+/// Every method that touches the file **blocks** (file lock, `fsync`). From async code, call it inside
+/// `spawn_blocking` or your runtime's equivalent.
 #[derive(Clone)]
 pub struct AuditLog {
     inner: Arc<Inner>,
@@ -89,32 +120,8 @@ struct Next {
     prev: String,
 }
 
-fn chain_break_entry(first_broken_line: u64) -> Entry {
-    Entry {
-        actor: Actor::System,
-        action: CHAIN_BREAK.to_string(),
-        connection: String::new(),
-        environment: String::new(),
-        outcome: Outcome::Failed,
-        summary: format!("first broken line: {first_broken_line}"),
-        duration_ms: 0,
-        output_bytes: 0,
-        redactions: 0,
-    }
-}
-
-fn rotation_entry() -> Entry {
-    Entry {
-        actor: Actor::System,
-        action: ROTATE.to_string(),
-        connection: String::new(),
-        environment: String::new(),
-        outcome: Outcome::Ok,
-        summary: "continues from the previous log file".to_string(),
-        duration_ms: 0,
-        output_bytes: 0,
-        redactions: 0,
-    }
+fn marker_entry(action: &str, outcome: Outcome, summary: String) -> Entry {
+    Entry::new(Actor::System, action, outcome).with_payload(json!({ "summary": summary }))
 }
 
 fn read_tail(file: &mut File) -> std::io::Result<Tail> {
@@ -153,14 +160,15 @@ fn read_tail(file: &mut File) -> std::io::Result<Tail> {
 }
 
 impl AuditLog {
+    /// Opens the log with the default [`Rotation`]. Nothing is created until the first append. A damaged
+    /// log gets a chain-break marker, so the damage stays on record and appending can go on. Blocks.
     pub fn open(path: &Path, clock: fn() -> DateTime<Utc>) -> std::io::Result<AuditLog> {
-        Self::open_with_limit(path, clock, MAX_FILE_BYTES)
+        Self::open_with(path, clock, Rotation::default())
     }
 
-    pub(crate) fn open_with_limit(
-        path: &Path, clock: fn() -> DateTime<Utc>, max_bytes: u64,
-    ) -> std::io::Result<AuditLog> {
-        let log = AuditLog { inner: Arc::new(Inner { path: path.to_path_buf(), clock, max_bytes }) };
+    /// Like [`open`](Self::open), with your own rotation settings.
+    pub fn open_with(path: &Path, clock: fn() -> DateTime<Utc>, rotation: Rotation) -> std::io::Result<AuditLog> {
+        let log = AuditLog { inner: Arc::new(Inner { path: path.to_path_buf(), clock, rotation }) };
         if let Verdict::Broken { .. } = verify(path)? {
             log.locked(|file| {
                 let next = log.break_chain(file)?;
@@ -178,14 +186,16 @@ impl AuditLog {
         Ok(log)
     }
 
+    /// The current file.
     pub fn path(&self) -> &Path {
         &self.inner.path
     }
 
+    /// Writes `entry` and syncs it to disk before returning. Blocks.
     pub fn append(&self, entry: Entry) -> Result<Record, AuditError> {
         seal(entry.clone(), 0, (self.inner.clock)(), GENESIS)?;
         self.locked(|file| {
-            if file.metadata()?.len() >= self.inner.max_bytes {
+            if file.metadata()?.len() >= self.inner.rotation.max_bytes {
                 self.rotate(file)?;
             }
             let mut next = match read_tail(file)? {
@@ -217,9 +227,17 @@ impl AuditLog {
         let Tail::Record { record, .. } = read_tail(file)? else {
             return Ok(());
         };
-        let marker = seal(rotation_entry(), record.seq + 1, (self.inner.clock)(), &record.hash)?;
+        let marker = marker_entry(ROTATE, Outcome::Ok, "continues from the previous log file".to_string());
+        let marker = seal(marker, record.seq + 1, (self.inner.clock)(), &record.hash)?;
         let path = &self.inner.path;
-        for number in (1..KEPT_FILES).rev() {
+        let kept = self.inner.rotation.kept_files.max(1);
+        // Files left over from a larger setting would no longer follow the ones that are kept.
+        let mut extra = kept + 1;
+        while numbered(path, extra).exists() {
+            fs::remove_file(numbered(path, extra))?;
+            extra += 1;
+        }
+        for number in (1..kept).rev() {
             let from = numbered(path, number);
             if from.exists() {
                 fs::rename(from, numbered(path, number + 1))?;
@@ -241,7 +259,8 @@ impl AuditLog {
             return Ok(None);
         };
         let (seq, prev) = scanned.last_valid.map(|(seq, hash)| (seq + 1, hash)).unwrap_or((0, GENESIS.to_string()));
-        let marker = seal(chain_break_entry(at_line), seq, (self.inner.clock)(), &prev)?;
+        let marker = marker_entry(CHAIN_BREAK, Outcome::Failed, format!("first broken line: {at_line}"));
+        let marker = seal(marker, seq, (self.inner.clock)(), &prev)?;
         let mut text = String::new();
         if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
             text.push('\n');

@@ -1,6 +1,6 @@
 [package]
 name = "porthmos-audit"
-description = "Hash-chained local audit log for Porthmos"
+description = "Hash-chained local audit log"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 chrono.workspace = true
-porthmos-error = { path = "../porthmos-error" }
+hmac = "0.12"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

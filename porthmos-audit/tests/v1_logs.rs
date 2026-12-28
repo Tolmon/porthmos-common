@@ -44,6 +44,18 @@ fn every_old_record_reads_with_its_hash_and_layout_intact() {
 }
 
 #[test]
+fn old_fields_are_read_as_the_payload() {
+    let (_dir, path) = copy();
+    let (records, _) = read(&path, usize::MAX).unwrap();
+    let last = &records[0];
+    assert_eq!(last.v, 1);
+    assert_eq!(last.payload["connection"], "");
+    assert_eq!(last.payload["summary"], "call 9: grep \"a\\b\" /var/log — σφάλμα");
+    assert_eq!(last.payload["redactions"], 9);
+    assert_eq!(last.payload["output_bytes"], u64::MAX - 9);
+}
+
+#[test]
 fn an_old_log_with_a_break_is_recovered_and_opening_it_adds_nothing() {
     let (dir, path) = copy();
     let damaged = FILES.iter().map(|name| verify(&dir.path().join(name)).unwrap());
@@ -66,15 +78,5 @@ fn a_new_record_chains_onto_an_old_log() {
 }
 
 fn entry() -> Entry {
-    Entry {
-        actor: Actor::User,
-        action: "probe".into(),
-        connection: String::new(),
-        environment: String::new(),
-        outcome: Outcome::Ok,
-        summary: "after the upgrade".into(),
-        duration_ms: 0,
-        output_bytes: 0,
-        redactions: 0,
-    }
+    Entry::new(Actor::User, "probe", Outcome::Ok).with_payload(serde_json::json!({ "summary": "after the upgrade" }))
 }

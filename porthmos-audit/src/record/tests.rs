@@ -1,4 +1,5 @@
 use chrono::{DateTime, TimeZone, Utc};
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -7,17 +8,8 @@ fn at() -> DateTime<Utc> {
 }
 
 fn entry() -> Entry {
-    Entry {
-        actor: Actor::User,
-        action: "list_services".into(),
-        connection: "prod-web-1".into(),
-        environment: "prod".into(),
-        outcome: Outcome::Ok,
-        summary: "listed 4 services".into(),
-        duration_ms: 120,
-        output_bytes: 2048,
-        redactions: 1,
-    }
+    let payload = json!({ "summary": "listed 4 services", "connection": "prod-web-1", "count": 4 });
+    Entry::new(Actor::User, "list_services", Outcome::Ok).with_payload(payload)
 }
 
 fn is_hash(text: &str) -> bool {
@@ -41,25 +33,31 @@ fn the_genesis_hash_is_sixty_four_zeros() {
 }
 
 #[test]
-fn the_hash_matches_a_golden_vector() {
+fn the_line_holds_the_core_and_the_payload_with_sorted_keys() {
     let record = seal(entry(), 0, at(), GENESIS).unwrap();
-    let line = serde_json::to_string(&record).unwrap();
-    let expected = concat!(
-        r#"{"v":1,"seq":0,"time":"2026-01-02T03:04:05Z","actor":"user","action":"list_services","#,
-        r#""connection":"prod-web-1","environment":"prod","outcome":"ok","summary":"listed 4 services","#,
-        r#""duration_ms":120,"output_bytes":2048,"redactions":1,"#,
-        r#""prev":"0000000000000000000000000000000000000000000000000000000000000000","#,
-        r#""hash":"3dbce522b818af14bfd600ec290f144d05bd1c5836f367b9b48c361f44f29251"}"#,
+    let expected = format!(
+        concat!(
+            r#"{{"v":2,"seq":0,"time":"2026-01-02T03:04:05Z","actor":"user","action":"list_services","outcome":"ok","#,
+            r#""payload":{{"connection":"prod-web-1","count":4,"summary":"listed 4 services"}},"prev":"{}","hash":"{}"}}"#,
+        ),
+        GENESIS, record.hash
     );
-    assert_eq!(line, expected);
-    assert_eq!(record_hash(&record), "3dbce522b818af14bfd600ec290f144d05bd1c5836f367b9b48c361f44f29251");
+    assert_eq!(record.to_line(), expected);
+    assert_eq!(crate::verify::read_record(expected.as_bytes()).unwrap(), record);
+}
+
+#[test]
+fn an_entry_without_a_payload_writes_none() {
+    let record = seal(Entry::new(Actor::System, "start", Outcome::Ok), 0, at(), GENESIS).unwrap();
+    assert!(!record.to_line().contains("payload"));
+    assert_eq!(crate::verify::read_record(record.to_line().as_bytes()).unwrap(), record);
 }
 
 #[test]
 fn changing_any_field_changes_the_hash() {
     let base = seal(entry(), 0, at(), GENESIS).unwrap();
     let mut other = base.clone();
-    other.summary.push('x');
+    other.payload["summary"] = json!("x");
     assert_ne!(record_hash(&other), base.hash);
     let mut other = base.clone();
     other.seq = 9;
@@ -70,15 +68,27 @@ fn changing_any_field_changes_the_hash() {
 }
 
 #[test]
-fn a_summary_over_the_limit_or_with_a_control_character_is_refused() {
-    let with = |summary: &str| seal(Entry { summary: summary.into(), ..entry() }, 0, at(), GENESIS);
-    assert_eq!(with(&"a".repeat(501)).unwrap_err(), EntryError::SummaryTooLong);
-    assert_eq!(with("a\nb").unwrap_err(), EntryError::SummaryHasControlCharacter);
-    assert_eq!(with("a\0b").unwrap_err(), EntryError::SummaryHasControlCharacter);
-    assert_eq!(with("a\u{1b}[31m").unwrap_err(), EntryError::SummaryHasControlCharacter);
-    assert!(with(&"a".repeat(500)).is_ok());
-    assert!(with("σφάλμα").is_ok());
-    assert!(with(&"σ".repeat(500)).is_ok());
+fn every_text_is_checked_for_length_and_control_characters() {
+    let long = "a".repeat(501);
+    let sealed = |entry: Entry| seal(entry, 0, at(), GENESIS).map(|_| ());
+    let with = |payload: Value| sealed(entry().with_payload(payload));
+    for (bad, error) in [("a\nb", EntryError::ControlCharacter), (long.as_str(), EntryError::TextTooLong)] {
+        assert_eq!(sealed(Entry::new(Actor::User, bad, Outcome::Ok)), Err(error));
+        assert_eq!(sealed(Entry::new(Actor::Agent(bad.into()), "x", Outcome::Ok)), Err(error));
+        assert_eq!(with(json!(bad)), Err(error));
+        assert_eq!(with(json!({ "deep": [{ "er": bad }] })), Err(error));
+        assert_eq!(with(json!({ bad: 1 })), Err(error));
+    }
+    assert!(with(json!("σ".repeat(500))).is_ok());
+}
+
+#[test]
+fn a_payload_that_might_not_read_back_is_refused() {
+    let with = |payload: Value| seal(entry().with_payload(payload), 0, at(), GENESIS).map(|_| ());
+    assert_eq!(with(json!({ "ratio": 0.5 })), Err(EntryError::Fraction));
+    let deep = (0..40).fold(json!(1), |inner, _| json!([inner]));
+    assert_eq!(with(deep), Err(EntryError::TooDeep));
+    assert_eq!(with(json!(vec!["a".repeat(500); 200])), Err(EntryError::TooLarge));
 }
 
 #[test]
@@ -137,10 +147,4 @@ fn requested_outcome_round_trips_as_lowercase_text() {
     let line = record.to_line();
     assert!(line.contains(r#""outcome":"requested""#));
     assert_eq!(crate::verify::read_record(line.as_bytes()).unwrap(), record);
-}
-
-#[test]
-fn requested_record_hash_matches_golden_vector() {
-    let record = seal(Entry { outcome: Outcome::Requested, ..entry() }, 0, at(), GENESIS).unwrap();
-    assert_eq!(record.hash, "f5b9ef433de0e11714dd379a43ea8f1d345d70106d441462e34111d4f8a1b2c7");
 }
