@@ -341,7 +341,6 @@ version = "0.4.2"
 dependencies = [
  "async-trait",
  "porthmos-error",
- "porthmos-ops",
  "tokio",
 ]
 

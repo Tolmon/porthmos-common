@@ -2,13 +2,12 @@ use std::{io::ErrorKind, process::Stdio};
 
 use async_trait::async_trait;
 use porthmos_error::Error;
-use porthmos_ops::Privilege;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     process::{Child, Command as Process},
 };
 
-use crate::{Command, CommandOutput, CommandStream, Exec, ExecError, Invocation, StreamEnd};
+use crate::{Command, CommandOutput, CommandStream, Exec, ExecError, Invocation, Privilege, StreamEnd};
 
 /// Runs commands on this machine.
 // shortcut: Root is refused, not wrapped in sudo; decide how local elevation works when a caller needs it.
