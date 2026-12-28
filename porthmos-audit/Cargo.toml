@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 chrono.workspace = true
+porthmos-error = { path = "../porthmos-error" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
