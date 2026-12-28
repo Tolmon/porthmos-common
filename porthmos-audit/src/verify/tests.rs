@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use chrono::{DateTime, TimeZone, Utc};
+use serde_json::json;
 
 use super::*;
 use crate::record::{Actor, Entry, Outcome, Record, seal};
@@ -12,17 +13,7 @@ fn at(seconds: u32) -> DateTime<Utc> {
 }
 
 fn entry(number: u64) -> Entry {
-    Entry {
-        actor: Actor::System,
-        action: "probe".into(),
-        connection: String::new(),
-        environment: String::new(),
-        outcome: Outcome::Ok,
-        summary: format!("record {number}"),
-        duration_ms: 0,
-        output_bytes: 0,
-        redactions: 0,
-    }
+    Entry::new(Actor::System, "probe", Outcome::Ok).with_payload(json!({ "summary": format!("record {number}") }))
 }
 
 fn chain(count: u64) -> Vec<Record> {
@@ -125,7 +116,7 @@ fn a_duplicated_line_is_found_at_the_copy() {
 fn an_inserted_forged_line_is_found() {
     let records = chain(4);
     let mut forged = records[1].clone();
-    forged.summary = "forged".into();
+    forged.payload["summary"] = json!("forged");
     let mut text = lines(&records);
     text.insert(2, serde_json::to_string(&forged).unwrap());
     let (_dir, path) = file_with(&text);
@@ -136,7 +127,7 @@ fn an_inserted_forged_line_is_found() {
 fn a_forged_line_with_a_recomputed_hash_still_breaks_the_next_link() {
     let records = chain(4);
     let mut forged = records[1].clone();
-    forged.summary = "forged".into();
+    forged.payload["summary"] = json!("forged");
     forged.hash = record_hash(&forged);
     let mut text = lines(&records);
     text[1] = serde_json::to_string(&forged).unwrap();
@@ -179,17 +170,8 @@ fn the_last_record_without_a_final_newline_still_verifies() {
 }
 
 fn break_record(seq: u64, prev: &str, at_line: u64, time: DateTime<Utc>) -> Record {
-    let entry = Entry {
-        actor: Actor::System,
-        action: "chain_break".into(),
-        connection: String::new(),
-        environment: String::new(),
-        outcome: Outcome::Failed,
-        summary: format!("first broken line: {at_line}"),
-        duration_ms: 0,
-        output_bytes: 0,
-        redactions: 0,
-    };
+    let entry = Entry::new(Actor::System, "chain_break", Outcome::Failed)
+        .with_payload(json!({ "summary": format!("first broken line: {at_line}") }));
     seal(entry, seq, time, prev).unwrap()
 }
 
@@ -281,17 +263,7 @@ fn reading_gives_the_newest_records_first_and_the_verdict() {
     assert_eq!(read(&path, 5).unwrap(), (Vec::new(), Verdict::Intact { records: 0 }));
     let log = crate::AuditLog::open(&path, chrono::Utc::now).unwrap();
     for name in ["one", "two", "three"] {
-        let entry = crate::Entry {
-            actor: crate::Actor::User,
-            action: name.to_string(),
-            connection: String::new(),
-            environment: String::new(),
-            outcome: crate::Outcome::Ok,
-            summary: String::new(),
-            duration_ms: 0,
-            output_bytes: 0,
-            redactions: 0,
-        };
+        let entry = crate::Entry::new(crate::Actor::User, name, crate::Outcome::Ok);
         log.append(entry).unwrap();
     }
 

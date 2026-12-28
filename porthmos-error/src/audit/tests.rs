@@ -1,7 +1,6 @@
-use porthmos_error::Error;
+use crate::Error;
 
-use crate::log::AuditError;
-use crate::record::EntryError;
+use porthmos_audit::{AuditError, EntryError};
 
 fn parts(error: impl Into<Error>) -> (String, Option<String>) {
     let error = error.into();
@@ -11,8 +10,11 @@ fn parts(error: impl Into<Error>) -> (String, Option<String>) {
 #[test]
 fn every_audit_error_has_a_code() {
     let entries = [
-        (EntryError::SummaryTooLong, "audit.summary_too_long"),
-        (EntryError::SummaryHasControlCharacter, "audit.summary_control_character"),
+        (EntryError::TextTooLong, "audit.text_too_long"),
+        (EntryError::ControlCharacter, "audit.control_character"),
+        (EntryError::Fraction, "audit.payload_fraction"),
+        (EntryError::TooDeep, "audit.payload_too_deep"),
+        (EntryError::TooLarge, "audit.entry_too_large"),
     ];
     for (error, code) in entries {
         assert_eq!(parts(error), (code.to_string(), None));

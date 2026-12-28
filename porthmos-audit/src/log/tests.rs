@@ -4,27 +4,21 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use chrono::{DateTime, TimeZone, Utc};
+use serde_json::json;
 
 use super::*;
 use crate::record::{Actor, Entry, EntryError, Outcome};
-use crate::{GENESIS, Verdict, verify};
+use crate::{GENESIS, Verdict, read, verify};
+
+const KEPT: usize = 5;
 
 fn fixed_clock() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap()
 }
 
 fn entry(number: usize) -> Entry {
-    Entry {
-        actor: Actor::Agent("diagnostics".into()),
-        action: "list_services".into(),
-        connection: "prod-web-1".into(),
-        environment: "prod".into(),
-        outcome: Outcome::Ok,
-        summary: format!("call {number}"),
-        duration_ms: 5,
-        output_bytes: 100,
-        redactions: 0,
-    }
+    Entry::new(Actor::Agent("diagnostics".into()), "list_services", Outcome::Ok)
+        .with_payload(json!({ "summary": format!("call {number}") }))
 }
 
 fn file_in(dir: &tempfile::TempDir) -> PathBuf {
@@ -227,13 +221,13 @@ fn an_oversized_or_control_character_summary_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = file_in(&dir);
     let log = AuditLog::open(&path, fixed_clock).unwrap();
-    let too_long = Entry { summary: "a".repeat(501), ..entry(0) };
-    assert!(matches!(log.append(too_long), Err(AuditError::Entry(EntryError::SummaryTooLong))));
+    let too_long = entry(0).with_payload(json!("a".repeat(501)));
+    assert!(matches!(log.append(too_long), Err(AuditError::Entry(EntryError::TextTooLong))));
     assert!(!path.exists());
     log.append(entry(1)).unwrap();
     let size = fs::metadata(&path).unwrap().len();
-    let with_control = Entry { summary: "a\nb".into(), ..entry(2) };
-    assert!(matches!(log.append(with_control), Err(AuditError::Entry(EntryError::SummaryHasControlCharacter))));
+    let with_control = entry(2).with_payload(json!("a\nb"));
+    assert!(matches!(log.append(with_control), Err(AuditError::Entry(EntryError::ControlCharacter))));
     assert_eq!(fs::metadata(&path).unwrap().len(), size);
 }
 
@@ -267,7 +261,7 @@ fn the_file_is_not_world_readable() {
 fn a_full_log_is_rotated_with_the_chain_carried_across_and_old_files_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let path = file_in(&dir);
-    let log = AuditLog::open_with_limit(&path, fixed_clock, 600).unwrap();
+    let log = AuditLog::open_with(&path, fixed_clock, Rotation::new(600, KEPT)).unwrap();
 
     for number in 0..30 {
         log.append(entry(number)).unwrap();
@@ -287,15 +281,18 @@ fn a_full_log_is_rotated_with_the_chain_carried_across_and_old_files_dropped() {
 fn reading_continues_into_older_files_newest_first() {
     let dir = tempfile::tempdir().unwrap();
     let path = file_in(&dir);
-    let log = AuditLog::open_with_limit(&path, fixed_clock, 600).unwrap();
+    let log = AuditLog::open_with(&path, fixed_clock, Rotation::new(600, KEPT)).unwrap();
     for number in 0..6 {
         log.append(entry(number)).unwrap();
     }
 
     let (records, verdict) = crate::read(&path, 100).unwrap();
 
-    let calls: Vec<&str> =
-        records.iter().filter(|record| record.action != "rotate").map(|record| record.summary.as_str()).collect();
+    let calls: Vec<&str> = records
+        .iter()
+        .filter(|record| record.action != "rotate")
+        .map(|record| record.payload["summary"].as_str().unwrap())
+        .collect();
     assert_eq!(calls, ["call 5", "call 4", "call 3", "call 2", "call 1", "call 0"]);
     assert!(matches!(verdict, Verdict::Intact { .. }), "{verdict:?}");
     assert_eq!(crate::read(&path, 2).unwrap().0.len(), 2);
@@ -305,7 +302,7 @@ fn reading_continues_into_older_files_newest_first() {
 fn records_cut_from_the_end_of_an_older_file_are_noticed() {
     let dir = tempfile::tempdir().unwrap();
     let path = file_in(&dir);
-    let log = AuditLog::open_with_limit(&path, fixed_clock, 600).unwrap();
+    let log = AuditLog::open_with(&path, fixed_clock, Rotation::new(600, KEPT)).unwrap();
     for number in 0..6 {
         log.append(entry(number)).unwrap();
     }
@@ -317,4 +314,18 @@ fn records_cut_from_the_end_of_an_older_file_are_noticed() {
     let (_, verdict) = crate::read(&path, 0).unwrap();
 
     assert!(matches!(verdict, Verdict::Broken { .. }), "{verdict:?}");
+}
+
+#[test]
+fn a_smaller_kept_count_drops_the_extra_files_and_the_chain_still_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file_in(&dir);
+    let wide = AuditLog::open_with(&path, fixed_clock, Rotation::new(600, 4)).unwrap();
+    (0..30).for_each(|number| drop(wide.append(entry(number)).unwrap()));
+    assert!(numbered(&path, 4).exists());
+    let narrow = AuditLog::open_with(&path, fixed_clock, Rotation::new(600, 2)).unwrap();
+    (30..40).for_each(|number| drop(narrow.append(entry(number)).unwrap()));
+    assert!(numbered(&path, 2).exists() && !numbered(&path, 3).exists() && !numbered(&path, 4).exists());
+    let (_, verdict) = read(&path, usize::MAX).unwrap();
+    assert!(matches!(verdict, Verdict::Intact { .. }), "{verdict:?}");
 }
