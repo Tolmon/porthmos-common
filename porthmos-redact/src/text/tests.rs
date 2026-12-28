@@ -312,3 +312,11 @@ fn a_bad_pattern_is_refused_and_an_empty_match_changes_nothing() {
     let redactor = Redactor::new().with_pattern("empty", "x*").unwrap();
     assert_eq!(redactor.text("abc").text, "abc");
 }
+
+#[test]
+fn an_azure_key_with_punctuation_is_hidden_to_its_end() {
+    for tail in ["-TAILSECRET", ".TAILSECRET", "_TAILSECRET"] {
+        let text = format!("SharedAccessKey=Zm9vYmFyYmF6cXV4Zm9vYmFy{tail}");
+        assert!(!redact_text(&text).text.contains("TAILSECRET"), "{tail}");
+    }
+}

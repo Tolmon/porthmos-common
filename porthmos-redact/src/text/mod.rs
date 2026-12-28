@@ -120,7 +120,7 @@ static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static AZURE_KEY: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?i)(\b(?:AccountKey|SharedAccessKey)=|[?&;]sig=)([A-Za-z0-9+/%]{20,}={0,2})"));
+    LazyLock::new(|| pattern(r#"(?i)(\b(?:AccountKey|SharedAccessKey)=|[?&;]sig=)([^\s;&"',]{20,})"#));
 
 static TOKEN_SHAPES: LazyLock<Vec<(Kind, Regex)>> = LazyLock::new(|| {
     vec![
