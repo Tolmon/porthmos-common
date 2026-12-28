@@ -320,3 +320,11 @@ fn an_azure_key_with_punctuation_is_hidden_to_its_end() {
         assert!(!redact_text(&text).text.contains("TAILSECRET"), "{tail}");
     }
 }
+
+#[test]
+fn a_value_that_only_starts_like_a_placeholder_is_still_hidden() {
+    let out = redact_text("secret=[REDACTED:x]hunter2").text;
+    assert!(!out.contains("hunter2"), "{out}");
+    let once = redact_text("password=hunter2").text;
+    assert_eq!(redact_text(&once).text, once);
+}

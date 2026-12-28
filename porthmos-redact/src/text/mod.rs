@@ -98,8 +98,10 @@ fn placeholder(kind: &Kind) -> String {
     format!("{PLACEHOLDER_PREFIX}{kind}]")
 }
 
+// The whole value, or a secret glued to a placeholder would pass as hidden.
 fn already_redacted(value: &str) -> bool {
-    value.starts_with(PLACEHOLDER_PREFIX)
+    let kind = value.strip_prefix(PLACEHOLDER_PREFIX).and_then(|rest| rest.strip_suffix(']'));
+    kind.is_some_and(|kind| !kind.contains(['[', ']']))
 }
 
 static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
