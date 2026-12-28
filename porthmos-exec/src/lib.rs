@@ -13,7 +13,7 @@ use tokio::{
     sync::oneshot,
 };
 
-pub use fake::{Call, FakeExec};
+pub use fake::{Call, FakeExec, ScriptedStream};
 pub use local::LocalExec;
 
 /// Failures use the shared error shape directly, so there is nothing to convert.

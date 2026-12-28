@@ -1,3 +1,5 @@
+use std::{sync::atomic::Ordering, time::Duration};
+
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use porthmos_error::Error;
@@ -133,4 +135,57 @@ async fn default_stream_and_sink_are_unsupported() {
     }
     assert_eq!(Bare.open_stream(&echo(), &[]).await.err().unwrap().code, "exec.stream_unsupported");
     assert_eq!(Bare.open_sink(&echo()).await.err().unwrap().code, "exec.sink_unsupported");
+}
+
+#[tokio::test(start_paused = true)]
+async fn fake_hang_stalls_only_the_next_command_and_records_it() {
+    let fake = FakeExec::new();
+    fake.hang();
+    assert!(tokio::time::timeout(Duration::from_secs(60), fake.run(&echo())).await.is_err());
+    assert_eq!(fake.calls().len(), 1);
+    fake.run(&echo()).await.unwrap();
+}
+
+#[tokio::test]
+async fn fake_responder_can_see_the_input() {
+    let fake = FakeExec::new();
+    fake.respond_with_input(|_, input| Ok(CommandOutput { stdout: input.to_vec(), ..Default::default() }));
+    assert_eq!(fake.run_with_input(&echo(), b"script").await.unwrap().stdout, b"script");
+}
+
+#[tokio::test(start_paused = true)]
+async fn fake_scripted_stream_waits_between_chunks_then_ends() {
+    let fake = FakeExec::new();
+    let end = StreamEnd { status: Some(3), stderr: b"boom".to_vec() };
+    fake.push_scripted_stream(ScriptedStream {
+        chunks: vec![b"a".to_vec(), b"b".to_vec()],
+        delay: Some(Duration::from_secs(60)),
+        end: end.clone(),
+    });
+    let started = tokio::time::Instant::now();
+    let mut stream = fake.open_stream(&echo(), &[]).await.unwrap();
+    let mut byte = [0u8; 1];
+    stream.output.read_exact(&mut byte).await.unwrap();
+    assert_eq!(&byte, b"a");
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    assert!(stream.ended.try_recv().is_err(), "ended before the last chunk");
+    stream.output.read_exact(&mut byte).await.unwrap();
+    assert_eq!(&byte, b"b");
+    assert_eq!(started.elapsed(), Duration::from_secs(60));
+    assert_eq!(stream.output.read(&mut byte).await.unwrap(), 0);
+    assert_eq!(stream.ended.await.unwrap(), end);
+}
+
+#[tokio::test]
+async fn fake_reports_when_a_scripted_stream_is_dropped() {
+    let fake = FakeExec::new();
+    let scripted = || ScriptedStream { chunks: Vec::new(), delay: None, end: StreamEnd::default() };
+    let first = fake.push_scripted_stream(scripted());
+    let second = fake.push_scripted_stream(scripted());
+    let stream = fake.open_stream(&echo(), &[]).await.unwrap();
+    let _kept = fake.open_stream(&echo(), &[]).await.unwrap();
+    assert!(!first.load(Ordering::SeqCst));
+    drop(stream);
+    assert!(first.load(Ordering::SeqCst));
+    assert!(!second.load(Ordering::SeqCst));
 }
