@@ -495,3 +495,34 @@ fn a_remembered_command_becomes_rules_that_allow_exactly_it() {
     assert_eq!(CommandRules::allowing("echo $HOME"), None);
     assert_eq!(CommandRules::allowing(""), None);
 }
+
+#[test]
+fn the_guarded_units_can_be_replaced() {
+    let config = Config { guarded_units: vec!["tailscaled".into()], ..Config::default() };
+    for command in [
+        "systemctl stop tailscaled.service",
+        "service tailscaled stop",
+        "rc-update del tailscaled",
+        "sv down /var/service/tailscaled",
+        "rm /var/service/tailscaled",
+        "/etc/init.d/tailscaled stop",
+        "nohup systemctl disable tailscaled",
+    ] {
+        assert_eq!(config.caution(command), Some(Caution::Lockout), "{command}");
+        assert_eq!(caution(command), None, "{command}");
+    }
+    assert_eq!(config.caution("systemctl stop sshd"), None);
+}
+
+#[test]
+fn an_added_elevator_is_spotted_and_looked_through() {
+    let mut config = Config::default();
+    config.elevators.push("run0".into());
+    for command in ["run0 id", "env run0 id", "sh -c 'run0 id'"] {
+        assert!(config.elevates(command), "{command}");
+        assert!(!elevates(command), "{command}");
+    }
+    assert_eq!(config.caution("run0 -u web rm -rf /srv"), Some(Caution::Removes));
+    assert_eq!(config.caution("run0 id"), None);
+    assert_eq!(config.caution("su root"), Some(Caution::Unreadable));
+}
