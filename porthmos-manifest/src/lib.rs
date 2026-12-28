@@ -14,12 +14,14 @@ struct Readme;
 mod check;
 mod model;
 mod read;
+mod resources;
 mod secrets;
 
 use std::{io::Write, path::Path};
 
 pub use model::{App, Apply, Blueprint, Drift, EnvValue, Environment, Manifest, Plain, Route, SecretRef, Tls};
 use porthmos_error::Error;
+pub use resources::{Certainty, Inventory, Kind, ManifestId, Owner, Relation, ResourceRef};
 pub use toml_edit;
 use toml_edit::DocumentMut;
 
