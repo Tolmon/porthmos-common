@@ -10,7 +10,7 @@ repository.workspace = true
 async-trait.workspace = true
 porthmos-error = { path = "../porthmos-error" }
 porthmos-ops = { path = "../porthmos-ops" }
-tokio = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "time"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["macros", "test-util", "time"] }
