@@ -324,6 +324,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "porthmos-api"
+version = "0.6.0"
+dependencies = [
+ "porthmos-error",
+ "porthmos-ops",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "porthmos-audit"
 version = "0.6.0"
 dependencies = [

@@ -2,6 +2,7 @@
 
 | Crate | What it does |
 | --- | --- |
+| [`porthmos-api`](porthmos-api/README.md) | The messages between a Porthmos Node and its clients, with their own wire version. Not published. |
 | [`porthmos-audit`](porthmos-audit/README.md) | An append-only audit log: one JSON record per line, each chained to the one before with SHA-256. |
 | [`porthmos-error`](porthmos-error/README.md) | One serializable error shape: a stable string code, cause, affected item and suggested fix. |
 | [`porthmos-exec`](porthmos-exec/README.md) | The `Exec` trait runs a command with the privilege it needs. |

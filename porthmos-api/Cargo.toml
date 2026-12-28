@@ -1,0 +1,16 @@
+[package]
+name = "porthmos-api"
+description = "The messages between a Porthmos Node and its clients, with their own wire version"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+readme = "README.md"
+
+[dependencies]
+porthmos-error.workspace = true
+porthmos-ops.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -37,6 +37,11 @@ jobs:
             echo "porthmos-exec must not depend on porthmos-ops"
             exit 1
           fi
+          # api is the wire contract: it runs nothing
+          if cargo tree -p porthmos-api -e normal | grep -q porthmos-exec; then
+            echo "porthmos-api must not depend on porthmos-exec"
+            exit 1
+          fi
 
   downstream:
     # Does the desktop still build with this pull request's crates in place of the tagged ones?
@@ -89,6 +94,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks
+      - name: Released wire fixtures do not change
+        run: |
+          tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if ! git diff --exit-code --no-renames --diff-filter=MD "$tag" -- porthmos-api/fixtures/node-api; then
+            echo "::error::A wire fixture released in $tag was changed or removed: an older peer still sends it. Add a new API version."
+            exit 1
+          fi
       - name: Compare the public API with the latest release
         run: |
           tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)

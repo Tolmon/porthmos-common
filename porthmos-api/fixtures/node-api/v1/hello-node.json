@@ -1,0 +1,1 @@
+{"type":"hello","api_versions":{"start":1,"end":1},"product_version":"porthmos-node 0.1.0","capabilities":["logs.search","alerts"]}
