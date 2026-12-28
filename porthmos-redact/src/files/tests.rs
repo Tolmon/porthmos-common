@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use super::*;
 
 fn rules() -> PathRules {
-    PathRules::new(&[])
+    PathRules::default()
 }
 
 #[test]
@@ -140,4 +140,24 @@ fn trailing_separators_do_not_hide_a_secret_name() {
         assert!(!rules().withheld(path), "{path} should not be withheld");
     }
     assert!(rules().withheld("a/../"));
+}
+
+#[test]
+fn path_rules_take_any_iterator_and_a_path() {
+    let rules = PathRules::new(["*.secret"].iter().map(|glob| glob.to_string()));
+    assert!(rules.withheld("a/b.secret"));
+    assert!(PathRules::new(["*.secret"]).withheld_path(std::path::Path::new("a/b.secret")));
+    assert!(PathRules::default().withheld_path(std::path::Path::new("/srv/.env")));
+    assert!(!PathRules::default().withheld("a/b.secret"));
+}
+
+#[test]
+fn a_redactor_applies_its_patterns_to_bytes_and_files() {
+    let redactor = crate::Redactor::new().with_pattern("ticket", "TCK-1").unwrap();
+    let Redaction::Clean(bytes) = redactor.bytes(b"TCK-1") else { panic!("withheld") };
+    let Redaction::Clean(file) = redactor.file("notes.txt", b"TCK-1", &PathRules::default()) else {
+        panic!("withheld")
+    };
+    assert_eq!((bytes.total, file.total), (1, 1));
+    assert_eq!(redactor.file(".env", b"x", &PathRules::default()), Redaction::Withheld(WithheldReason::SecretPath));
 }
