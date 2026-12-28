@@ -370,6 +370,7 @@ name = "porthmos-manifest"
 version = "0.8.0"
 dependencies = [
  "porthmos-error",
+ "porthmos-ops",
  "porthmos-redact",
  "serde",
  "tempfile",

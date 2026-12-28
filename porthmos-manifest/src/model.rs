@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, num::NonZeroU16};
 
+use porthmos_ops::{Decision, Mode, Operation, Policy as ToolPolicy, Tier, stricter};
 use serde::Deserialize;
 
 /// A validated manifest repository: one project.
@@ -11,6 +12,28 @@ pub struct Manifest {
     pub hosts: Vec<String>,
     /// The declared environments by name.
     pub environments: BTreeMap<String, Environment>,
+}
+
+impl Manifest {
+    /// Decides `operation` on an environment, or `None` if it is not declared. `mode` is the effective one
+    /// ([`porthmos_ops::Grants::effective`]); the environment only ever makes it stricter. Production always
+    /// needs consent, whatever `apply` says, and no environment lowers the tier the operation arrives with.
+    pub fn decide(
+        &self, environment: &str, policy: &ToolPolicy, mut operation: Operation, mode: Option<Mode>,
+    ) -> Option<Decision> {
+        let apply = match self.environments.get(environment)?.apply {
+            Apply::Ask => Mode::Ask,
+            Apply::Auto => Mode::Allow,
+        };
+        if is_production(environment) {
+            operation.tier = Some(Tier::Prod);
+        }
+        Some(policy.decide(&operation, mode.map(|mode| stricter(mode, apply))))
+    }
+}
+
+pub(crate) fn is_production(environment: &str) -> bool {
+    matches!(environment, "prod" | "production")
 }
 
 /// One environment: its policy from `project.toml` and its contents from `env/<name>.toml`.

@@ -33,6 +33,10 @@ drift = "correct"         # "report" (default) or "correct"
 [environments.prod]       # prod and production may not use apply = "auto"
 ```
 
+`Manifest::decide` applies an environment's `apply` to an operation through
+[porthmos-ops](../porthmos-ops): `ask` needs consent; `auto` adds no restriction of its own, so what the
+subject's grants allow still holds. Production always needs consent. `drift` is read but nothing acts on it yet.
+
 ## `env/<name>.toml`
 
 ```toml
