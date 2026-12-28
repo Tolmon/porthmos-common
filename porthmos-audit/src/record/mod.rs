@@ -252,6 +252,8 @@ pub enum EntryError {
     TextTooLong,
     /// A text has a control character.
     ControlCharacter,
+    /// An agent has no role.
+    EmptyRole,
     /// The payload has a number that is not an integer; it might not read back exactly.
     Fraction,
     /// The payload is nested too deeply.
@@ -265,6 +267,7 @@ impl std::fmt::Display for EntryError {
         formatter.write_str(match self {
             EntryError::TextTooLong => "a text in the audit entry is too long",
             EntryError::ControlCharacter => "a text in the audit entry has a control character",
+            EntryError::EmptyRole => "the agent in the audit entry has no role",
             EntryError::Fraction => "the audit payload has a number that is not an integer",
             EntryError::TooDeep => "the audit payload is nested too deeply",
             EntryError::TooLarge => "the audit entry is too large",
@@ -329,6 +332,9 @@ pub fn record_hash(record: &Record) -> String {
 pub fn seal(entry: Entry, seq: u64, time: DateTime<Utc>, prev: &str) -> Result<Record, EntryError> {
     check_text(&entry.action)?;
     if let Actor::Agent(role) = &entry.actor {
+        if role.is_empty() {
+            return Err(EntryError::EmptyRole);
+        }
         check_text(role)?;
     }
     let time = DateTime::from_timestamp(time.timestamp(), 0).unwrap_or(time);

@@ -148,3 +148,9 @@ fn requested_outcome_round_trips_as_lowercase_text() {
     assert!(line.contains(r#""outcome":"requested""#));
     assert_eq!(crate::verify::read_record(line.as_bytes()).unwrap(), record);
 }
+
+#[test]
+fn an_agent_without_a_role_is_refused_because_its_line_could_not_be_read_back() {
+    let entry = Entry::new(Actor::Agent(String::new()), "probe", Outcome::Ok);
+    assert_eq!(seal(entry, 0, chrono::Utc::now(), GENESIS), Err(EntryError::EmptyRole));
+}

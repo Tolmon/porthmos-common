@@ -7,6 +7,7 @@ impl From<EntryError> for Error {
         Error::new(match error {
             EntryError::TextTooLong => "audit.text_too_long",
             EntryError::ControlCharacter => "audit.control_character",
+            EntryError::EmptyRole => "audit.empty_role",
             EntryError::Fraction => "audit.payload_fraction",
             EntryError::TooDeep => "audit.payload_too_deep",
             EntryError::TooLarge => "audit.entry_too_large",
