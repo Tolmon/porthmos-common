@@ -1,14 +1,18 @@
 [package]
 name = "porthmos-exec"
-description = "The Exec boundary: run a command and the privilege it needs, locally or through a fake for tests"
+description = "Run a command with the privilege it needs, locally or through a fake for tests"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["exec", "command", "process", "testing", "async"]
+categories = ["os", "asynchronous"]
 
 [dependencies]
 async-trait.workspace = true
-porthmos-error = { path = "../porthmos-error" }
+porthmos-error.workspace = true
 tokio = { workspace = true, features = ["macros", "time"] }
 
 [dev-dependencies]

@@ -103,7 +103,7 @@ jobs:
           cargo semver-checks --baseline-rev "$tag" "${packages[@]}"
 
   package:
-    # Only the crates that can be published today; add each one once its dependencies carry versions.
+    # Can every crate still be published, and do the docs build?
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -111,7 +111,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo package -p porthmos-audit -p porthmos-redact -p porthmos-shell-risk
+      - run: cargo package --workspace
       - run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
@@ -127,10 +127,19 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --workspace --all-targets --all-features
 
+  deny:
+    # Known vulnerabilities, licences and crate sources (deny.toml).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          arguments: --all-features --locked
+
   ci:
     # The one check to require. A skipped job passes; a failed or cancelled one does not.
     if: always()
-    needs: [test, downstream, semver, package, msrv]
+    needs: [test, downstream, semver, package, msrv, deny]
     runs-on: ubuntu-latest
     steps:
       # Only success or skipped pass: a job no runner picked up reports neither failure nor cancelled.
