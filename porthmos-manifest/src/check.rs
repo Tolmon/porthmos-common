@@ -12,7 +12,7 @@ use toml_edit::Document;
 
 use crate::{
     FORMAT, MAX_FILE_BYTES,
-    model::{Apply, EnvFile, EnvValue, Environment, Manifest, Project, SecretRef, is_name},
+    model::{Apply, EnvFile, EnvValue, Environment, Manifest, Project, SecretRef, is_name, is_production},
     read,
     secrets::{self, Lines},
 };
@@ -151,7 +151,7 @@ fn build(root: &Path, replaced: Option<(&str, &str)>, errors: &mut Errors) -> Op
             errors.add("manifest.name", source.at(&["environments", &name]), "not a name");
             continue;
         }
-        if policy.apply == Apply::Auto && matches!(name.as_str(), "prod" | "production") {
+        if policy.apply == Apply::Auto && is_production(&name) {
             let at = source.at(&["environments", &name, "apply"]);
             errors.add("manifest.auto_production", at, "production may not apply automatically; use ask");
         }

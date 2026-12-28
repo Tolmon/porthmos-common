@@ -13,6 +13,7 @@ categories = ["config"]
 
 [dependencies]
 porthmos-error.workspace = true
+porthmos-ops.workspace = true
 porthmos-redact.workspace = true
 serde.workspace = true
 tempfile.workspace = true
