@@ -62,6 +62,40 @@ fn every_text_and_list_has_a_limit_on_the_way_in_and_out() {
 }
 
 #[test]
+fn a_request_and_a_refusal_have_limits_on_the_way_in_and_out() {
+    let text = |length: usize| "a".repeat(length);
+    let request = |operation_id: String, operation: String, subject| Message::Request {
+        operation_id,
+        operation,
+        subject,
+        epoch: u64::MAX,
+        revision: u64::MAX,
+    };
+    let refused = |code: String, operation_id| Message::Refused { code, operation_id };
+    let max = || text(MAX_TEXT_BYTES);
+    let over = || text(MAX_TEXT_BYTES + 1);
+    for fits in [request(max(), max(), Subject::user(max())), refused(max(), Some(max()))] {
+        assert_eq!(decode(&encode(&fits).unwrap()), Ok(fits));
+    }
+    for over in [
+        request(over(), text(1), Subject::user("ann")),
+        request(text(1), over(), Subject::user("ann")),
+        request(text(1), text(0), Subject::user("ann")),
+        request(text(1), text(1), Subject::user(over())),
+        request(text(1), text(1), Subject::user("ann").with_roles(["owner"])),
+        refused(over(), None),
+        refused(text(0), None),
+        refused("Node.Timeout".into(), None),
+        refused("node timeout".into(), None),
+        refused(text(1), Some(over())),
+    ] {
+        assert_eq!(encode(&over).unwrap_err().code, "api.invalid_message");
+        let raw = serde_json::to_vec(&over).unwrap();
+        assert!(decode(&raw).is_err(), "{over:?}");
+    }
+}
+
+#[test]
 fn a_refusal_does_not_echo_what_the_peer_sent() {
     let error = decode(br#"{"type":"hunter2x"}"#).unwrap_err();
     assert!(!format!("{error:?}").contains("hunter2x"), "{error:?}");

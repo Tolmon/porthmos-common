@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-use porthmos_api::{API_VERSIONS, Message, decode, encode};
+use porthmos_api::{API_VERSION, API_VERSIONS, Message, decode, encode, negotiate};
 use serde_json::Value;
 
 fn files(dir: &str) -> Vec<(String, Vec<u8>)> {
@@ -29,9 +29,11 @@ fn every_message_of_every_supported_version_reads_and_writes_unchanged() {
             types.insert(match message {
                 Message::Hello(_) => "hello",
                 Message::Asking { .. } => "asking",
+                Message::Request { .. } => "request",
+                Message::Refused { .. } => "refused",
             });
         }
-        assert_eq!(types, BTreeSet::from(["asking", "hello"]), "v{version} misses a message");
+        assert_eq!(types, BTreeSet::from(["asking", "hello", "refused", "request"]), "v{version} misses a message");
     }
 }
 
@@ -40,5 +42,19 @@ fn each_invalid_message_is_refused_with_its_code() {
     for (name, bytes) in files("invalid") {
         let (code, _) = name.trim_end_matches(".json").rsplit_once('.').unwrap();
         assert_eq!(decode(&bytes).expect_err(&name).code, code, "{name}");
+    }
+}
+
+/// A peer from the future: more versions, and fields we have never heard of.
+#[test]
+fn a_newer_peer_is_understood_at_our_version() {
+    let hello = br#"{"type":"hello","api_versions":{"start":1,"end":9},"product_version":"porthmos 9.0.0","new":1}"#;
+    let Message::Hello(peer) = decode(hello).unwrap() else { panic!("not a hello") };
+    assert_eq!(negotiate(&API_VERSIONS, &peer), Ok(API_VERSION));
+    for (name, bytes) in files(&format!("node-api/v{API_VERSION}")) {
+        let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+        wire["added_later"] = Value::Bool(true);
+        let newer = decode(&serde_json::to_vec(&wire).unwrap());
+        assert_eq!(newer, decode(&bytes), "{name}");
     }
 }

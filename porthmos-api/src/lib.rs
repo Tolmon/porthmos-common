@@ -27,6 +27,27 @@ pub enum Message {
     /// Who is asking. `subject.roles` is always empty on the wire: the receiver resolves roles from the
     /// peer's certificate, and the rest of the subject is a claim to check against it.
     Asking { subject: Subject },
+    /// One operation asked of a Node. Every field is required.
+    Request {
+        /// Chosen by the sender and never reused; the receiver refuses to run the same one twice.
+        operation_id: String,
+        /// Such as `logs.search`.
+        operation: String,
+        /// As in `Asking`.
+        subject: Subject,
+        /// The control plane leader's term; 0 without one. A Node refuses one lower than it has seen.
+        epoch: u64,
+        /// The desired state revision the request was made from; 0 without one.
+        revision: u64,
+    },
+    /// Why the sender refuses, sent before it closes or instead of a result. Never answered with another.
+    Refused {
+        /// A `porthmos_error::Error` code. Only the code: the cause can repeat what the peer sent.
+        code: String,
+        /// The request refused, when it is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation_id: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +109,14 @@ fn check(message: &Message) -> Result<(), Error> {
         }
         Ok(())
     };
+    let subject_claim = |subject: &Subject| {
+        if !subject.roles.is_empty() {
+            return Err(invalid("a peer does not choose its roles"));
+        }
+        text("subject.id", &subject.id)?;
+        let optional = [("subject.on_behalf_of", &subject.on_behalf_of), ("subject.device", &subject.device)];
+        optional.into_iter().try_for_each(|(field, value)| value.as_deref().map_or(Ok(()), |value| text(field, value)))
+    };
     match message {
         Message::Hello(hello) => {
             if *hello.api_versions.start() == 0 || hello.api_versions.is_empty() {
@@ -99,15 +128,18 @@ fn check(message: &Message) -> Result<(), Error> {
             text("product_version", &hello.product_version)?;
             hello.capabilities.iter().try_for_each(|capability| text("capability", capability))
         }
-        Message::Asking { subject } => {
-            if !subject.roles.is_empty() {
-                return Err(invalid("a peer does not choose its roles"));
+        Message::Asking { subject } => subject_claim(subject),
+        Message::Request { operation_id, operation, subject, .. } => {
+            text("operation_id", operation_id)?;
+            text("operation", operation)?;
+            subject_claim(subject)
+        }
+        Message::Refused { code, operation_id } => {
+            text("code", code)?;
+            if !code.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._".contains(&byte)) {
+                return Err(invalid("code is not an error code"));
             }
-            text("subject.id", &subject.id)?;
-            let optional = [("subject.on_behalf_of", &subject.on_behalf_of), ("subject.device", &subject.device)];
-            optional
-                .into_iter()
-                .try_for_each(|(field, value)| value.as_deref().map_or(Ok(()), |value| text(field, value)))
+            operation_id.as_deref().map_or(Ok(()), |id| text("operation_id", id))
         }
     }
 }
