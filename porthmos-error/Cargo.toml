@@ -6,9 +6,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Converts porthmos-audit errors to this shape.
+audit = ["dep:porthmos-audit"]
+
 [dependencies]
+porthmos-audit = { path = "../porthmos-audit", optional = true }
 serde.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+porthmos-error = { path = ".", features = ["audit"] }
 serde_json.workspace = true

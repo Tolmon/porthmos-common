@@ -2,6 +2,9 @@ use std::{borrow::Cow, fmt};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "audit")]
+mod audit;
+
 /// The one error shape. Lower repos return a code; the desktop turns code, affects and fix into text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Error {

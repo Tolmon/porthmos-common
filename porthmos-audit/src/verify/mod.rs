@@ -2,17 +2,35 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 
-use crate::log::{KEPT_FILES, lock_path, numbered};
+use crate::log::{lock_path, numbered};
 use crate::record::{Actor, GENESIS, Record, record_hash};
 
 const CHAIN_BREAK: &str = "chain_break";
 pub(crate) const ROTATE: &str = "rotate";
 
+/// What the chain says about a log.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Verdict {
-    Intact { records: u64 },
-    Recovered { records: u64, faults: Vec<u64> },
-    Broken { at_line: u64, reason: String },
+    /// Every line follows the one before it.
+    Intact {
+        /// Records read.
+        records: u64,
+    },
+    /// There is damage, each case followed by a chain-break marker.
+    Recovered {
+        /// Records read.
+        records: u64,
+        /// The first line of each damaged stretch.
+        faults: Vec<u64>,
+    },
+    /// There is damage with no marker after it.
+    Broken {
+        /// The first bad line.
+        at_line: u64,
+        /// What is wrong with it.
+        reason: String,
+    },
 }
 
 pub(crate) struct Scan {
@@ -91,6 +109,7 @@ pub(crate) fn scan(bytes: &[u8]) -> Scan {
     Scan { verdict, last_valid }
 }
 
+/// Checks the chain of one file. A missing file is intact and empty. Blocks.
 pub fn verify(path: &Path) -> std::io::Result<Verdict> {
     match fs::read(path) {
         Ok(bytes) => Ok(scan(&bytes).verdict),
@@ -121,6 +140,8 @@ fn follows(newer: &[u8], older: &[u8]) -> bool {
     }
 }
 
+/// Up to `limit` records, newest first, from the file and its rotated ones, with the verdict on the chain
+/// across them. The verdict is that of the files it had to read. Blocks.
 pub fn read(path: &Path, limit: usize) -> std::io::Result<(Vec<Record>, Verdict)> {
     let guard = File::open(lock_path(path)).ok();
     if let Some(guard) = &guard {
@@ -129,12 +150,9 @@ pub fn read(path: &Path, limit: usize) -> std::io::Result<(Vec<Record>, Verdict)
     let mut current = contents(path)?.unwrap_or_default();
     let mut verdict = scan(&current).verdict;
     let mut records = Vec::new();
-    for older in 1..=KEPT_FILES + 1 {
+    for older in 1.. {
         let newest = current.split(|byte| *byte == b'\n').rev().filter_map(|line| read_record(line).ok());
         records.extend(newest.take(limit - records.len()));
-        if older > KEPT_FILES {
-            break;
-        }
         let Some(previous) = contents(&numbered(path, older))? else {
             break;
         };
