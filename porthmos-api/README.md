@@ -1,12 +1,27 @@
 # porthmos-api
 
-The messages between a Porthmos Node and its clients: `Hello`, version negotiation and who is asking. Not published.
+The messages between a Porthmos Node and its clients: `Hello`, version negotiation, who is asking, requests and refusals. Not published.
 
 - One message is one JSON object, at most 64 KiB. Framing belongs to the transport, which must enforce the same cap while reading.
 - Both sides send `Hello` and use the highest version both speak (`negotiate`). `API_VERSION` moves only when an older peer can no longer read a message.
 - Unknown message types and subject kinds are refused. Unknown fields are ignored, so a field can be added without a new version.
 - The peer is not trusted: a message never carries roles, and the receiver checks the subject against the certificate.
 - `fixtures/node-api/vN` holds each message of version N as sent. Once a tag holds a fixture, CI refuses to change or remove it.
+- A `request` carries `operation_id`, `epoch` and `revision`. `epoch` and `revision` are 0 until there is a control plane.
+- A side that refuses sends `refused` with the error code before it closes. It never answers a `refused`, and the other side must cope with a close without one.
+
+## Compatibility
+
+No Node or desktop that speaks this API has been released. `request` and `refused` joined version 1 for that reason: the v0.7.0 crate does not read them. From the first released Node, a message an older peer must read needs a new version.
+
+| API version | porthmos-common | Node releases | Desktop releases |
+| --- | --- | --- | --- |
+| 1 | from v0.8.0 | none yet | none yet |
+
+Add the Node and desktop releases here as they ship.
+
+- The desktop speaks the current API version and the two before it, because Nodes stay on servers for months.
+- Minimum desktop: a Node refuses a desktop with no common version (`api.peer_too_old`). It raises its lowest version only when it deletes the handling of old messages, and its release notes name the minimum desktop version.
 
 ## License
 
