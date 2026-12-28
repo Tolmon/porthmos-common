@@ -1,7 +1,24 @@
+//! Tells what a shell command line may do, so an app can decide whether to ask a person first:
+//! `caution` names the danger, `elevates` spots a switch to another user, `is_read_only` recognises
+//! plain reports, and `CommandRules` matches allow and deny patterns.
+//!
+//! This is a heuristic for approval prompts, **not a security boundary**: no `Caution` does not mean a
+//! command is safe, and someone who wants to hide what a command does can. Enforce limits with the
+//! operating system (users, permissions, sandboxes). It reads POSIX shell syntax only; do not use it
+//! on PowerShell or `cmd.exe` lines.
+//!
+//! ```
+//! use porthmos_shell_risk::{Caution, caution, is_read_only};
+//!
+//! assert_eq!(caution("rm -rf /srv/data"), Some(Caution::Removes));
+//! assert!(is_read_only("df -h"));
+//! ```
+
 mod lex;
-pub mod rules;
+mod rules;
 
 use lex::{Segment, Word};
+pub use rules::{CommandRules, Ruling, is_read_only};
 
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
 const MAX_SEGMENT_WORDS: usize = 1024;
@@ -123,21 +140,58 @@ const ENGINE_GROUPS: [&str; 14] = [
 
 const ENGINE_REMOVALS: [&str; 5] = ["rm", "rmi", "remove", "prune", "reset"];
 
-pub fn caution(command: &str) -> Option<Caution> {
-    if command.len() > MAX_COMMAND_BYTES {
-        return Some(Caution::Unreadable);
+/// The lists that depend on the machine you protect. `Config::default()` holds the usual ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Config {
+    /// Services whose stopping can lock you out, such as ssh, the firewall and the network.
+    pub guarded_units: Vec<String>,
+    /// Commands that switch to another user. `CommandRules` do not use this list.
+    pub elevators: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        Self { guarded_units: owned(&GUARDED_UNITS), elevators: owned(&ELEVATORS) }
     }
-    let Some(segments) = lex::segments(command) else {
-        return Some(Caution::Unreadable);
-    };
-    segments.iter().find_map(segment)
 }
 
+impl Config {
+    pub fn caution(&self, command: &str) -> Option<Caution> {
+        if command.len() > MAX_COMMAND_BYTES {
+            return Some(Caution::Unreadable);
+        }
+        let Some(segments) = lex::segments(command) else {
+            return Some(Caution::Unreadable);
+        };
+        segments.iter().find_map(|found| segment(self, found))
+    }
+
+    pub fn elevates(&self, command: &str) -> bool {
+        elevated_within(self, command, MAX_NESTED_SHELLS)
+    }
+
+    fn guards(&self, unit: &str) -> bool {
+        self.guarded_units.iter().any(|guarded| guarded == unit)
+    }
+
+    fn is_elevator(&self, name: &str) -> bool {
+        self.elevators.iter().any(|elevator| elevator == name)
+    }
+}
+
+/// [`Config::caution`] with the default lists.
+pub fn caution(command: &str) -> Option<Caution> {
+    Config::default().caution(command)
+}
+
+/// [`Config::elevates`] with the default lists.
 pub fn elevates(command: &str) -> bool {
-    elevated_within(command, MAX_NESTED_SHELLS)
+    Config::default().elevates(command)
 }
 
-fn elevated_within(command: &str, depth: usize) -> bool {
+fn elevated_within(config: &Config, command: &str, depth: usize) -> bool {
     if command.len() > MAX_COMMAND_BYTES {
         return false;
     }
@@ -145,12 +199,12 @@ fn elevated_within(command: &str, depth: usize) -> bool {
         segments.iter().any(|segment| {
             let start =
                 segment.words.iter().position(|word| !is_assignment(word) && !KEYWORDS.contains(&word.text.as_str()));
-            start.is_some_and(|start| elevated(&segment.words[start..], depth))
+            start.is_some_and(|start| elevated(config, &segment.words[start..], depth))
         })
     })
 }
 
-fn elevated(words: &[Word], depth: usize) -> bool {
+fn elevated(config: &Config, words: &[Word], depth: usize) -> bool {
     let mut words = words;
     loop {
         let Some(first) = words.first() else {
@@ -158,11 +212,11 @@ fn elevated(words: &[Word], depth: usize) -> bool {
         };
         let name = base_name(first);
         let arguments = &words[1..];
-        if ELEVATORS.contains(&name) {
+        if config.is_elevator(name) {
             return true;
         }
         if SHELLS.contains(&name) {
-            return depth > 0 && arguments.iter().any(|word| elevated_within(&word.text, depth - 1));
+            return depth > 0 && arguments.iter().any(|word| elevated_within(config, &word.text, depth - 1));
         }
         let Some(wrapper) = PREFIXES.iter().find(|wrapper| wrapper.name == name) else {
             return false;
@@ -174,7 +228,7 @@ fn elevated(words: &[Word], depth: usize) -> bool {
     }
 }
 
-fn segment(segment: &Segment) -> Option<Caution> {
+fn segment(config: &Config, segment: &Segment) -> Option<Caution> {
     if segment.writes.iter().any(|target| is_disk(target)) {
         return Some(Caution::Disk);
     }
@@ -186,7 +240,7 @@ fn segment(segment: &Segment) -> Option<Caution> {
     }
     let start =
         segment.words.iter().position(|word| !is_assignment(word) && !KEYWORDS.contains(&word.text.as_str()))?;
-    invocation(&segment.words[start..], segment.piped)
+    invocation(config, &segment.words[start..], segment.piped)
 }
 
 fn is_disk(target: &str) -> bool {
@@ -206,7 +260,7 @@ fn base_name(word: &Word) -> &str {
     word.text.rsplit('/').next().unwrap_or(&word.text)
 }
 
-fn invocation(words: &[Word], piped: bool) -> Option<Caution> {
+fn invocation(config: &Config, words: &[Word], piped: bool) -> Option<Caution> {
     let mut words = words;
     loop {
         let first = words.first()?;
@@ -216,20 +270,22 @@ fn invocation(words: &[Word], piped: bool) -> Option<Caution> {
         let name = base_name(first);
         let arguments = &words[1..];
         if first.text.contains("init.d/") {
-            return stops_access(name, arguments, &["stop", "disable"]);
+            return stops_access(config, name, arguments, &["stop", "disable"]);
         }
         if name == "env" && arguments.iter().any(|word| splits_a_string(&word.text)) {
             return Some(Caution::Unreadable);
         }
         let Some(wrapper) = PREFIXES.iter().find(|wrapper| wrapper.name == name) else {
-            return named(name, arguments, piped);
+            // An added elevator has options we do not know, so look at every word after it.
+            let found = named(config, name, arguments, piped);
+            return found.or_else(|| config.is_elevator(name).then(|| anywhere(config, arguments, piped)).flatten());
         };
         if matches!(name, "sudo" | "doas") && arguments.iter().any(|word| starts_a_shell(&word.text)) {
             return Some(Caution::Unreadable);
         }
         match command_position(wrapper, arguments) {
             Some(at) => words = &arguments[at..],
-            None => return anywhere(arguments, piped),
+            None => return anywhere(config, arguments, piped),
         }
     }
 }
@@ -242,12 +298,12 @@ fn splits_a_string(flag: &str) -> bool {
     flag.starts_with("-S") || flag.starts_with("--split-string")
 }
 
-fn stops_access(unit: &str, arguments: &[Word], verbs: &[&str]) -> Option<Caution> {
-    (GUARDED_UNITS.contains(&unit) && has_word(arguments, verbs)).then_some(Caution::Lockout)
+fn stops_access(config: &Config, unit: &str, arguments: &[Word], verbs: &[&str]) -> Option<Caution> {
+    (config.guards(unit) && has_word(arguments, verbs)).then_some(Caution::Lockout)
 }
 
-fn stops_access_to_any(arguments: &[Word], verbs: &[&str]) -> Option<Caution> {
-    arguments.iter().find_map(|word| stops_access(&word.text, arguments, verbs))
+fn stops_access_to_any(config: &Config, arguments: &[Word], verbs: &[&str]) -> Option<Caution> {
+    arguments.iter().find_map(|word| stops_access(config, &word.text, arguments, verbs))
 }
 
 fn firewall(name: &str, arguments: &[Word]) -> Option<Caution> {
@@ -293,12 +349,12 @@ fn command_position(wrapper: &Prefix, arguments: &[Word]) -> Option<usize> {
     Some(arguments.len())
 }
 
-fn anywhere(words: &[Word], piped: bool) -> Option<Caution> {
+fn anywhere(config: &Config, words: &[Word], piped: bool) -> Option<Caution> {
     words.iter().enumerate().find_map(|(at, word)| {
         if word.text.starts_with('$') {
             return Some(Caution::Unreadable);
         }
-        named(base_name(word), &words[at + 1..], piped)
+        named(config, base_name(word), &words[at + 1..], piped)
     })
 }
 
@@ -321,14 +377,14 @@ fn is_interpreter(name: &str) -> bool {
     matches!(bare, "python" | "perl" | "ruby" | "node" | "php")
 }
 
-fn named(name: &str, arguments: &[Word], piped: bool) -> Option<Caution> {
+fn named(config: &Config, name: &str, arguments: &[Word], piped: bool) -> Option<Caution> {
     match name {
-        "docker" | "podman" => container_engine(arguments, piped),
-        "docker-compose" => compose(arguments, piped),
-        "rm" if arguments.iter().any(|word| guarded_link(&word.text)) => Some(Caution::Lockout),
+        "docker" | "podman" => container_engine(config, arguments, piped),
+        "docker-compose" => compose(config, arguments, piped),
+        "rm" if arguments.iter().any(|word| guarded_link(config, &word.text)) => Some(Caution::Lockout),
         "rm" => has_flag(arguments, &['r', 'R', 'f'], &["recursive", "force"]).then_some(Caution::Removes),
         "shred" => Some(Caution::Removes),
-        "find" => found_by_find(arguments, piped),
+        "find" => found_by_find(config, arguments, piped),
         "mkfs" | "mke2fs" | "mkswap" | "wipefs" | "blkdiscard" | "fdisk" | "sfdisk" | "cfdisk" | "parted" | "gdisk"
         | "sgdisk" | "lvremove" | "vgremove" | "pvremove" => Some(Caution::Disk),
         "cryptsetup" => has_word(arguments, &["luksFormat", "luksErase", "erase"]).then_some(Caution::Disk),
@@ -338,16 +394,16 @@ fn named(name: &str, arguments: &[Word], piped: bool) -> Option<Caution> {
         "tee" => arguments.iter().any(|word| is_disk(&word.text)).then_some(Caution::Disk),
         "shutdown" | "reboot" | "poweroff" | "halt" | "telinit" => Some(Caution::Power),
         "init" => has_word(arguments, &["0", "6"]).then_some(Caution::Power),
-        "systemctl" => systemctl(arguments),
+        "systemctl" => systemctl(config, arguments),
         "sv" => {
             let stops = has_word(arguments, &["down", "force-stop", "stop", "kill", "exit"]);
-            let guarded = arguments.iter().any(|word| GUARDED_UNITS.contains(&base_name(word)));
+            let guarded = arguments.iter().any(|word| config.guards(base_name(word)));
             (stops && guarded).then_some(Caution::Lockout)
         }
-        "service" | "rc-service" | "invoke-rc.d" => stops_access_to_any(arguments, &["stop"]),
-        "rc-update" => stops_access_to_any(arguments, &["del", "delete"]),
-        "update-rc.d" => stops_access_to_any(arguments, &["disable", "remove"]),
-        "chkconfig" => stops_access_to_any(arguments, &["off"]),
+        "service" | "rc-service" | "invoke-rc.d" => stops_access_to_any(config, arguments, &["stop"]),
+        "rc-update" => stops_access_to_any(config, arguments, &["del", "delete"]),
+        "update-rc.d" => stops_access_to_any(config, arguments, &["disable", "remove"]),
+        "chkconfig" => stops_access_to_any(config, arguments, &["off"]),
         table if table.starts_with("iptables") || table.starts_with("ip6tables") => firewall(table, arguments),
         "nft" => arguments
             .iter()
@@ -427,27 +483,27 @@ fn subcommand<'a>(options: &Options, arguments: &'a [Word]) -> Result<Option<(&'
     }
 }
 
-fn inside_container(arguments: &[Word], piped: bool) -> Option<Caution> {
+fn inside_container(config: &Config, arguments: &[Word], piped: bool) -> Option<Caution> {
     let Some(at) = first_operand(&EXEC_OPTIONS, arguments) else {
-        return anywhere(arguments, piped);
+        return anywhere(config, arguments, piped);
     };
-    invocation(arguments.get(at + 1..)?, piped)
+    invocation(config, arguments.get(at + 1..)?, piped)
 }
 
-fn container_engine(arguments: &[Word], piped: bool) -> Option<Caution> {
+fn container_engine(config: &Config, arguments: &[Word], piped: bool) -> Option<Caution> {
     let (command, rest) = match subcommand(&ENGINE_OPTIONS, arguments) {
         Ok(found) => found?,
         Err(caution) => return caution,
     };
     match command.text.as_str() {
         "rm" | "rmi" => Some(Caution::Removes),
-        "exec" => inside_container(rest, piped),
-        "compose" => compose(rest, piped),
+        "exec" => inside_container(config, rest, piped),
+        "compose" => compose(config, rest, piped),
         group if ENGINE_GROUPS.contains(&group) => {
             let at = rest.iter().position(|word| !word.text.starts_with('-'))?;
             match rest[at].text.as_str() {
                 _ if rest[at].expands => Some(Caution::Unreadable),
-                "exec" => inside_container(&rest[at + 1..], piped),
+                "exec" => inside_container(config, &rest[at + 1..], piped),
                 word => ENGINE_REMOVALS.contains(&word).then_some(Caution::Removes),
             }
         }
@@ -455,7 +511,7 @@ fn container_engine(arguments: &[Word], piped: bool) -> Option<Caution> {
     }
 }
 
-fn compose(arguments: &[Word], piped: bool) -> Option<Caution> {
+fn compose(config: &Config, arguments: &[Word], piped: bool) -> Option<Caution> {
     let (command, rest) = match subcommand(&COMPOSE_OPTIONS, arguments) {
         Ok(found) => found?,
         Err(caution) => return caution,
@@ -470,12 +526,12 @@ fn compose(arguments: &[Word], piped: bool) -> Option<Caution> {
                 matches!(long, Some("volumes" | "rmi")) || long.is_none() && text.starts_with('-') && text.contains('v')
             })
             .then_some(Caution::Removes),
-        "exec" => inside_container(rest, piped),
+        "exec" => inside_container(config, rest, piped),
         _ => None,
     }
 }
 
-fn found_by_find(arguments: &[Word], piped: bool) -> Option<Caution> {
+fn found_by_find(config: &Config, arguments: &[Word], piped: bool) -> Option<Caution> {
     if has_word(arguments, &["-delete"]) {
         return Some(Caution::Removes);
     }
@@ -489,15 +545,15 @@ fn found_by_find(arguments: &[Word], piped: bool) -> Option<Caution> {
         if run.first().is_some_and(|first| base_name(first) == "rm") {
             return Some(Caution::Removes);
         }
-        invocation(run, piped)
+        invocation(config, run, piped)
     })
 }
 
-fn guarded_link(path: &str) -> bool {
-    path.strip_prefix(SERVICE_LINKS).is_some_and(|name| GUARDED_UNITS.contains(&name.trim_end_matches('/')))
+fn guarded_link(config: &Config, path: &str) -> bool {
+    path.strip_prefix(SERVICE_LINKS).is_some_and(|name| config.guards(name.trim_end_matches('/')))
 }
 
-fn systemctl(arguments: &[Word]) -> Option<Caution> {
+fn systemctl(config: &Config, arguments: &[Word]) -> Option<Caution> {
     let mut plain = arguments.iter().map(|word| word.text.as_str()).filter(|text| !text.starts_with('-'));
     match plain.next()? {
         "poweroff"
@@ -515,7 +571,7 @@ fn systemctl(arguments: &[Word]) -> Option<Caution> {
         "stop" | "disable" | "mask" | "kill" => plain
             .any(|unit| {
                 let unit = unit.trim_end_matches(".service").trim_end_matches(".socket");
-                GUARDED_UNITS.contains(&unit)
+                config.guards(unit)
             })
             .then_some(Caution::Lockout),
         _ => None,

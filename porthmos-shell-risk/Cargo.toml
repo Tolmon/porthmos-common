@@ -1,0 +1,9 @@
+[package]
+name = "porthmos-shell-risk"
+description = "Heuristics that tell a read-only POSIX shell command from a risky one, for approval prompts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
