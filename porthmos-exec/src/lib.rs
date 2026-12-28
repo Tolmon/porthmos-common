@@ -7,7 +7,6 @@ mod local;
 
 use async_trait::async_trait;
 use porthmos_error::Error;
-pub use porthmos_ops::Privilege;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::oneshot,
@@ -28,6 +27,14 @@ pub enum Invocation {
     },
     /// A line written by a person (a snippet, the agent's host command), run through a shell.
     Shell(String),
+}
+
+/// Declared by the caller, not guessed from the command text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Privilege {
+    #[default]
+    Normal,
+    Root,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

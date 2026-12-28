@@ -24,6 +24,11 @@ jobs:
             echo "common must not depend on a consumer or a UI crate"
             exit 1
           fi
+          # exec is a low-level crate: the permission model sits above it
+          if cargo tree -p porthmos-exec -e normal | grep -q porthmos-ops; then
+            echo "porthmos-exec must not depend on porthmos-ops"
+            exit 1
+          fi
 
   downstream:
     # Does the desktop still build with this pull request's crates in place of the tagged ones?
