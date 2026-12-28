@@ -1,0 +1,4 @@
+[blueprints.x]
+hosts = ["web1"]
+source = "../outside.toml"
+version = 1

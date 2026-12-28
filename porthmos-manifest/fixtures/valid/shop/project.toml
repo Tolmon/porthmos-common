@@ -1,0 +1,14 @@
+# The shop project.
+format = 1
+name = "shop"
+hosts = ["web1"]
+
+[environments.dev]
+apply = "auto"
+drift = "correct"
+
+[environments.staging]
+
+[environments.prod]
+apply = "ask" # production always asks
+drift = "report"

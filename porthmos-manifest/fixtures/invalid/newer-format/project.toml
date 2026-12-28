@@ -1,0 +1,6 @@
+format = 2
+future = true
+name = "shop"
+hosts = ["web1"]
+
+[environments.dev]

@@ -1,0 +1,26 @@
+[blueprints.docker-host]
+hosts = ["web1"]
+source = "builtin:docker-host"
+version = 1
+
+[blueprints.hardening]
+hosts = ["web1"]
+source = "blueprints/hardening.toml"
+version = 1
+
+[apps.web]
+image = "ghcr.io/acme/shop:1.4.2" # bump to release
+hosts = ["web1"]
+ports = [8080]
+
+[apps.web.env]
+LOG_LEVEL = "info"
+DATABASE_URL = "secret://shop/dev/database-url"
+PUBLIC_KEY = { plain = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 deploy" }
+
+[apps.web.files]
+smtp-password = "secret://shop/dev/smtp-password"
+
+[routes."dev.shop.example.com"]
+app = "web"
+port = 8080
