@@ -293,7 +293,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "porthmos-audit"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "porthmos-error",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-error"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-exec"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "porthmos-error",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-ops"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "porthmos-shell-risk",
  "serde",
@@ -332,14 +332,14 @@ dependencies = [
 
 [[package]]
 name = "porthmos-redact"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "porthmos-shell-risk"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "proc-macro2"

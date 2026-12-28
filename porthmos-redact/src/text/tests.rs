@@ -2,6 +2,10 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+fn count(redacted: &Redacted, name: &str) -> Option<usize> {
+    redacted.kinds.iter().find(|(kind, _)| kind.name() == name).map(|(_, count)| *count)
+}
+
 fn token_of(prefix: &str, filler: char, count: usize) -> String {
     format!("{prefix}{}", filler.to_string().repeat(count))
 }
@@ -74,7 +78,7 @@ fn negatives() -> Vec<String> {
 fn every_kind_is_found_and_counted_once() {
     for (kind, input, secret) in positives() {
         let redacted = redact_text(&input);
-        assert_eq!(redacted.kinds.get(kind), Some(&1), "{kind}: {input}");
+        assert_eq!(count(&redacted, kind), Some(1), "{kind}: {input}");
         assert!(redacted.text.contains(&format!("[REDACTED:{kind}]")), "{kind}: {}", redacted.text);
         assert!(!redacted.text.contains(&secret), "{kind} left {secret}");
         assert_eq!(redacted.total, 1, "{kind}: {}", redacted.text);
@@ -183,7 +187,7 @@ fn newlines_and_crlf_are_preserved() {
 fn an_unterminated_private_key_block_is_cut_to_the_end() {
     let redacted = redact_text(&format!("before\n{}\nMIIEvQIBADANBgkq\nmore key text", pem_edge("BEGIN", "")));
     assert_eq!(redacted.text, "before\n[REDACTED:private_key]");
-    assert_eq!(redacted.kinds.get("private_key"), Some(&1));
+    assert_eq!(redacted.kinds.get(&Kind::PrivateKey), Some(&1));
 }
 
 #[test]
@@ -207,9 +211,9 @@ fn a_json_blob_keeps_its_structure_with_values_replaced() {
 fn counts_are_kept_per_kind() {
     let redacted =
         redact_text(&format!("a=1\nDB_PASSWORD=x1\nAPI_TOKEN=y2\nhttp://u:p1@h/\n{}", token_of("ghp_", 'z', 36)));
-    assert_eq!(redacted.kinds.get("secret_value"), Some(&2));
-    assert_eq!(redacted.kinds.get("url_password"), Some(&1));
-    assert_eq!(redacted.kinds.get("github_token"), Some(&1));
+    assert_eq!(redacted.kinds.get(&Kind::SecretValue), Some(&2));
+    assert_eq!(redacted.kinds.get(&Kind::UrlPassword), Some(&1));
+    assert_eq!(redacted.kinds.get(&Kind::GithubToken), Some(&1));
     assert_eq!(redacted.total, 4);
 }
 
@@ -243,4 +247,68 @@ fn prose_keeps_a_secret_word_followed_by_a_colon_but_not_a_value_that_looks_like
         assert_eq!(shown.total, 1, "{typed}");
     }
     assert_eq!(redact_text("password: reset").total, 1, "other text still removes it");
+}
+
+#[test]
+fn newer_token_shapes_are_redacted() {
+    let openai = ["sk", "-proj-Ab1_", &"c".repeat(30)].concat();
+    let anthropic = ["sk", "-ant-api03-Ab1-", &"d".repeat(30)].concat();
+    let gitlab = token_of("glpat-", 'e', 20);
+    let npm = token_of("npm_", 'f', 36);
+    let azure = format!("Zm9vYmFy{}==", "g".repeat(40));
+    let cases = [
+        (Kind::GitlabToken, format!("used {gitlab} now"), gitlab.clone()),
+        (Kind::NpmToken, format!("used {npm} now"), npm.clone()),
+        (Kind::SkKey, format!("used {openai} now"), openai.clone()),
+        (Kind::SkKey, format!("used {anthropic} now"), anthropic.clone()),
+        (Kind::AzureKey, format!("AccountName=a;AccountKey={azure};x=y"), azure.clone()),
+        (Kind::AzureKey, format!("Endpoint=sb://h/;SharedAccessKey={azure}"), azure.clone()),
+        (Kind::AzureKey, format!("https://h/c?sv=2024-01-01&sig={}%3D", "Ab1".repeat(14)), "Ab1".repeat(14)),
+    ];
+    for (kind, input, secret) in cases {
+        let redacted = redact_text(&input);
+        assert_eq!(redacted.kinds.get(&kind), Some(&1), "{input} -> {}", redacted.text);
+        assert_eq!(redacted.total, 1, "{input} -> {}", redacted.text);
+        assert!(!redacted.text.contains(&secret), "{}", redacted.text);
+    }
+}
+
+#[test]
+fn words_that_look_a_little_like_keys_are_left_alone() {
+    for input in [
+        "open /blog/sk-how-to-configure-your-router-at-home",
+        "the task-0123456789ABCDEFGHIJ finished",
+        "glpat-short and npm_config_registry",
+        "?sig=short",
+    ] {
+        assert_eq!(redact_text(input).text, input);
+    }
+}
+
+#[test]
+fn a_built_in_pattern_can_be_switched_off() {
+    let redactor = Redactor::new().without(Kind::Jwt);
+    let input = format!("got {} and DB_PASSWORD=hunter2", jwt());
+    let redacted = redactor.text(&input);
+    assert!(redacted.text.contains(&jwt()));
+    assert!(!redacted.text.contains("hunter2"));
+    assert_eq!(redacted.total, 1);
+}
+
+#[test]
+fn a_caller_can_add_a_pattern() {
+    let redactor = Redactor::new().with_pattern("ticket", r"TCK-\d{4}").unwrap();
+    let redacted = redactor.text("see TCK-1234 and TCK-9999");
+    assert_eq!(redacted.text, "see [REDACTED:ticket] and [REDACTED:ticket]");
+    assert_eq!(redacted.kinds.get(&Kind::Custom("ticket".into())), Some(&2));
+    assert_eq!(redacted.total, 2);
+    assert_eq!(redactor.prose("TCK-1234").total, 1);
+    assert_eq!(redactor.without(Kind::Custom("ticket".into())).text("TCK-1234").total, 0);
+}
+
+#[test]
+fn a_bad_pattern_is_refused_and_an_empty_match_changes_nothing() {
+    assert!(Redactor::new().with_pattern("bad", "(").is_err());
+    let redactor = Redactor::new().with_pattern("empty", "x*").unwrap();
+    assert_eq!(redactor.text("abc").text, "abc");
 }
