@@ -1,3 +1,4 @@
+mod error_codes;
 mod log;
 mod record;
 mod verify;
