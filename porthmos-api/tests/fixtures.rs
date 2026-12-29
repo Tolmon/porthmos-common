@@ -33,11 +33,26 @@ fn every_message_of_every_supported_version_reads_and_writes_unchanged() {
                 Message::Refused { .. } => "refused",
                 Message::Events { .. } => "events",
                 Message::EventBatch { .. } => "event_batch",
+                Message::Control { .. } => "control",
+                Message::ControlPage { .. } => "control_page",
+                Message::Tasks { .. } => "tasks",
+                Message::TaskPage { .. } => "task_page",
             });
         }
         assert_eq!(
             types,
-            BTreeSet::from(["asking", "event_batch", "events", "hello", "refused", "request"]),
+            BTreeSet::from([
+                "asking",
+                "control",
+                "control_page",
+                "event_batch",
+                "events",
+                "hello",
+                "refused",
+                "request",
+                "task_page",
+                "tasks",
+            ]),
             "v{version} misses a message"
         );
     }

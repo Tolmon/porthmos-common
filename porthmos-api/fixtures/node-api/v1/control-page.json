@@ -1,0 +1,1 @@
+{"type":"control_page","revision":2,"items":[{"kind":"desired","name":"shop/prod/web","revision":2,"body":{"replicas":2}},{"kind":"server","name":"web-1","revision":1,"body":{"address":"10.0.0.2"}}],"next":{"kind":"server","name":"web-1"}}
