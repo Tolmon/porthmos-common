@@ -7,7 +7,7 @@ use tokio::{
     process::{Child, Command as Process},
 };
 
-use crate::{Command, CommandOutput, CommandStream, Exec, ExecError, Invocation, Privilege, StreamEnd};
+use crate::{Command, CommandOutput, CommandStream, Exec, ExecError, ExecErrorCode, Invocation, Privilege, StreamEnd};
 
 /// Runs commands on this machine.
 // shortcut: Root is refused, not wrapped in sudo; decide how local elevation works when a caller needs it.
@@ -16,7 +16,9 @@ pub struct LocalExec;
 
 fn process(command: &Command) -> Result<Process, ExecError> {
     if command.privilege == Privilege::Root {
-        return Err(Error::new("exec.root_unsupported").affects(describe(command)).fix("exec.run_as_root_yourself"));
+        return Err(Error::new(ExecErrorCode::RootUnsupported.as_str())
+            .affects(describe(command))
+            .fix("exec.run_as_root_yourself"));
     }
     let mut process = match &command.invocation {
         Invocation::Program { program, args } => {
@@ -44,12 +46,12 @@ fn describe(command: &Command) -> String {
 }
 
 fn spawn_error(command: &Command, error: std::io::Error) -> Error {
-    let code = if error.kind() == ErrorKind::NotFound { "exec.not_found" } else { "exec.spawn_failed" };
-    Error::new(code).cause(error).affects(describe(command)).fix("exec.check_command")
+    let code = if error.kind() == ErrorKind::NotFound { ExecErrorCode::NotFound } else { ExecErrorCode::SpawnFailed };
+    Error::new(code.as_str()).cause(error).affects(describe(command)).fix("exec.check_command")
 }
 
 fn io_error(command: &Command, error: std::io::Error) -> Error {
-    Error::new("exec.io_failed").cause(error).affects(describe(command))
+    Error::new(ExecErrorCode::IoFailed.as_str()).cause(error).affects(describe(command))
 }
 
 fn status(status: std::process::ExitStatus) -> Option<u32> {

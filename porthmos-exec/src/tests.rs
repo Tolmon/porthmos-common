@@ -189,3 +189,22 @@ async fn fake_reports_when_a_scripted_stream_is_dropped() {
     assert!(first.load(Ordering::SeqCst));
     assert!(!second.load(Ordering::SeqCst));
 }
+
+#[test]
+fn codes_are_read_back_from_errors() {
+    use ExecErrorCode::*;
+    for code in [
+        NotRun,
+        NotFound,
+        SpawnFailed,
+        IoFailed,
+        SshChannelFailed,
+        OutputTooLarge,
+        RootUnsupported,
+        StreamUnsupported,
+        SinkUnsupported,
+    ] {
+        assert_eq!(ExecErrorCode::of(&ExecError::new(code.as_str())), Some(code));
+    }
+    assert_eq!(ExecErrorCode::of(&ExecError::new("exec.new_code")), None);
+}

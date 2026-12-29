@@ -18,6 +18,40 @@ pub use local::LocalExec;
 /// Failures use the shared error shape directly, so there is nothing to convert.
 pub type ExecError = Error;
 
+macro_rules! codes {
+    ($($(#[$doc:meta])* $name:ident = $code:literal,)*) => {
+        /// The codes of an [`Exec`] failure. Match on [`ExecErrorCode::of`], not on the code's text.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum ExecErrorCode {
+            $($(#[$doc])* $name,)*
+        }
+
+        impl ExecErrorCode {
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$name => $code,)* }
+            }
+
+            /// `None` for an error that did not come from running a command.
+            pub fn of(error: &ExecError) -> Option<Self> {
+                match &*error.code { $($code => Some(Self::$name),)* _ => None }
+            }
+        }
+    };
+}
+
+codes! {
+    /// The other side never started the command.
+    NotRun = "exec.not_run",
+    NotFound = "exec.not_found",
+    SpawnFailed = "exec.spawn_failed",
+    IoFailed = "exec.io_failed",
+    SshChannelFailed = "exec.ssh_channel_failed",
+    OutputTooLarge = "exec.output_too_large",
+    RootUnsupported = "exec.root_unsupported",
+    StreamUnsupported = "exec.stream_unsupported",
+    SinkUnsupported = "exec.sink_unsupported",
+}
+
 /// What to run. Arguments are never joined into a shell line unless the caller used `Command::shell`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Invocation {
@@ -90,7 +124,7 @@ pub struct CommandStream {
     pub ended: oneshot::Receiver<StreamEnd>,
 }
 
-/// The same four operations `CommandRunner` offers; a non-zero exit is an `Ok` output, not an error.
+/// A non-zero exit is an `Ok` output, not an error.
 #[async_trait]
 pub trait Exec: Send + Sync {
     async fn run_with_input(&self, command: &Command, input: &[u8]) -> Result<CommandOutput, ExecError>;
@@ -100,16 +134,16 @@ pub trait Exec: Send + Sync {
     }
 
     async fn open_stream(&self, _command: &Command, _input: &[u8]) -> Result<CommandStream, ExecError> {
-        Err(unsupported("exec.stream_unsupported"))
+        Err(unsupported(ExecErrorCode::StreamUnsupported))
     }
 
     async fn open_sink(&self, _command: &Command) -> Result<Box<dyn AsyncWrite + Send + Unpin>, ExecError> {
-        Err(unsupported("exec.sink_unsupported"))
+        Err(unsupported(ExecErrorCode::SinkUnsupported))
     }
 }
 
-fn unsupported(code: &'static str) -> Error {
-    Error::new(code).fix("exec.use_another_connection")
+fn unsupported(code: ExecErrorCode) -> Error {
+    Error::new(code.as_str()).fix("exec.use_another_connection")
 }
 
 #[cfg(test)]
