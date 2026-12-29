@@ -11,6 +11,7 @@ import sys
 ALLOWED = {
     "porthmos-api": ["porthmos-error", "porthmos-ops"],
     "porthmos-audit": [],
+    "porthmos-blueprint": ["porthmos-error", "porthmos-exec", "porthmos-shell-risk"],
     "porthmos-error": ["porthmos-audit"],
     "porthmos-exec": ["porthmos-error"],
     "porthmos-manifest": ["porthmos-error", "porthmos-ops", "porthmos-redact"],

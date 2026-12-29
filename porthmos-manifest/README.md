@@ -9,7 +9,7 @@ git, network or secret lookup.
 ```text
 project.toml            format, project name, hosts, environments and their policies
 env/<name>.toml         what one declared environment holds (optional while it is empty)
-blueprints/<name>.toml  own blueprints (their format is not defined here)
+blueprints/<name>.toml  own blueprints (format: ../porthmos-blueprint)
 ```
 
 One repository holds one project. Other files are ignored, and not scanned for secrets. Each environment is written out in full: there are no

@@ -1,0 +1,22 @@
+[package]
+name = "porthmos-blueprint"
+description = "Blueprints: steps that check, change and verify a server, run through Exec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+readme = "README.md"
+keywords = ["provisioning", "idempotent", "server", "deployment"]
+categories = ["config"]
+
+[dependencies]
+porthmos-error.workspace = true
+porthmos-exec.workspace = true
+porthmos-shell-risk.workspace = true
+serde.workspace = true
+toml_edit = { version = "0.25", features = ["serde"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

@@ -1,0 +1,52 @@
+# porthmos-blueprint
+
+A blueprint is a TOML file of steps that bring a Debian or Ubuntu server to a known state. Running it again
+changes nothing.
+
+```toml
+format = 1
+name = "sample"
+version = 1              # the blueprint's own version; a manifest pins it
+
+[[steps]]
+id = "curl"              # a-z, 0-9 and -, unique
+title = "Install curl"
+root = true              # default false
+check = "dpkg -s curl >/dev/null 2>&1"     # exit 0: nothing to do
+action = "apt-get install -y curl"
+verify = "curl --version >/dev/null"       # exit 0: it works
+reverse = "apt-get remove -y curl"         # or false: cannot be undone
+```
+
+Every key shown is required except `root`; unknown keys are errors. Commands are lines for `sh`, without
+variables filled in by the engine. All strings in a step are printable ASCII (commands may also hold tabs and
+line feeds), so that what is shown is what runs. At most 200 steps, 8 KiB a command, 256 KiB a file.
+
+**A blueprint is code.** Read one before running it. Do not put secrets in it.
+
+## Running
+
+- `plan` refuses other systems, then runs every check. Checks come from the file and run before there is a plan
+  to approve: with `Checks::ReadOnly` nothing from the file runs unless every check is known to only report and
+  needs no root. Pass `Checks::Approved` only after the person has seen the checks.
+- `apply` runs the steps the plan marked as needed: check again, action, verify, check. It stops at the first
+  failure. A step whose check still fails after its action is a failure.
+- `revert` runs `reverse`, last step first, for the steps that `apply` changed.
+
+Command output is not kept: it may hold secrets.
+
+```rust,no_run
+use porthmos_blueprint::{Blueprint, Checks, apply, plan};
+
+# async fn run(exec: &dyn porthmos_exec::Exec, text: &str) -> Result<(), porthmos_error::Error> {
+let blueprint = Blueprint::parse(text)?;
+let planned = plan(exec, &blueprint, Checks::Approved).await?; // after showing blueprint.steps()
+let report = apply(exec, &planned).await; // after showing planned.steps()
+assert!(report.failure().is_none());
+# Ok(())
+# }
+```
+
+## License
+
+MIT OR Apache-2.0.

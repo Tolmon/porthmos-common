@@ -346,6 +346,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "porthmos-blueprint"
+version = "0.9.0"
+dependencies = [
+ "porthmos-error",
+ "porthmos-exec",
+ "porthmos-shell-risk",
+ "serde",
+ "tokio",
+ "toml_edit",
+]
+
+[[package]]
 name = "porthmos-error"
 version = "0.9.0"
 dependencies = [
