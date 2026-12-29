@@ -366,6 +366,8 @@ version = "0.9.0"
 dependencies = [
  "porthmos-audit",
  "porthmos-error",
+ "porthmos-ops",
+ "porthmos-redact",
  "serde",
  "serde_json",
  "tracing",

@@ -14,12 +14,18 @@ categories = ["rust-patterns"]
 [features]
 # Converts porthmos-audit errors to this shape.
 audit = ["dep:porthmos-audit"]
+# Converts porthmos-ops denial reasons to this shape.
+ops = ["dep:porthmos-ops"]
+# Converts porthmos-redact errors to this shape.
+redact = ["dep:porthmos-redact"]
 
 [dependencies]
 porthmos-audit = { workspace = true, optional = true }
+porthmos-ops = { workspace = true, optional = true }
+porthmos-redact = { workspace = true, optional = true }
 serde.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-porthmos-error = { path = ".", features = ["audit"] }
+porthmos-error = { path = ".", features = ["audit", "ops", "redact"] }
 serde_json.workspace = true
