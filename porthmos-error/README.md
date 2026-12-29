@@ -1,6 +1,6 @@
 # porthmos-error
 
-One serializable error shape: a stable string code, cause, affected item and suggested fix. The `audit` feature converts `porthmos-audit` errors into it.
+One serializable error shape: a stable string code, cause, affected item and suggested fix. The `audit`, `ops` and `redact` features convert `porthmos-audit` errors, `porthmos-ops` denial reasons and `porthmos-redact` pattern errors into it.
 
 ## License
 

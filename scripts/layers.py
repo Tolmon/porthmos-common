@@ -14,7 +14,7 @@ ALLOWED = {
     "porthmos-blueprint": [
         "porthmos-error", "porthmos-exec", "porthmos-manifest", "porthmos-redact", "porthmos-shell-risk",
     ],
-    "porthmos-error": ["porthmos-audit"],
+    "porthmos-error": ["porthmos-audit", "porthmos-ops", "porthmos-redact"],
     "porthmos-exec": ["porthmos-error"],
     "porthmos-manifest": ["porthmos-error", "porthmos-ops", "porthmos-redact"],
     "porthmos-ops": ["porthmos-shell-risk"],
