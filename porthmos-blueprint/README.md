@@ -45,6 +45,22 @@ a user with passwordless sudo.
 
 Test it with `porthmos-harness --vm` in porthmos-access; a container has no systemd.
 
+## Caddy
+
+[`blueprints/caddy.toml`](blueprints/caddy.toml) installs Caddy from the distribution's packages on a Debian 13 or
+Ubuntu 26.04 server, with a base configuration that answers 404 on port 80. It works alone or after the Docker host.
+
+- Add a site as `/etc/caddy/sites/<name>.caddy`, then `systemctl reload caddy`. A published container port listens
+  on 127.0.0.1 there, so `reverse_proxy 127.0.0.1:8080` reaches it.
+- Where ufw is installed, 80/tcp and 443/tcp are allowed. Without ufw nothing is done about a firewall; after adding
+  one, run the blueprint again. HTTP/3 is off, so 443/udp stays closed.
+- The steps refuse if something else listens on port 80 or 443 before the install, if the Caddyfile is not the
+  packaged one, or if ufw denies one of the ports.
+- Caddy's admin API stays at its default, localhost:2019: every local user of the server can change the
+  configuration through it.
+- Reverting restores the packaged Caddyfile, removes the package and the firewall rules it added, and keeps the site
+  files and certificates.
+
 ## Running
 
 - `plan` refuses other systems, then runs every check. Checks come from the file and run before there is a plan

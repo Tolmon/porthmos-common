@@ -1,0 +1,92 @@
+# Caddy from the distribution's packages, with a base configuration that imports /etc/caddy/sites/*.caddy, on a Debian 13
+# or Ubuntu 26.04 server reached over SSH as root or as a user with passwordless sudo. It opens ports 80 and 443 in
+# ufw where ufw is installed; it never installs or turns on a firewall (the docker-host blueprint does).
+format = 1
+name = "caddy"
+version = 1
+
+[[steps]]
+id = "caddy"
+title = "Install Caddy from the distribution's packages (ports 80 and 443 must be free)"
+root = true
+check = "command -v caddy >/dev/null"
+action = '''
+used=$(ss -Htlnp '( sport = :80 or sport = :443 )') || exit 1
+if [ -n "$used" ]; then printf 'Refusing: port 80 or 443 is in use:\n%s\n' "$used" >&2; exit 1; fi
+apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 caddy'''
+verify = "caddy version >/dev/null"
+reverse = "apt-get remove -y caddy"
+
+[[steps]]
+id = "caddy-config"
+title = "Write the base Caddyfile: answer 404 on port 80 and load sites from /etc/caddy/sites"
+root = true
+check = '''
+want=$(printf '%s\n' '# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.' \
+  '{' '	servers {' '		protocols h1 h2' '	}' '}' \
+  ':80 {' '	respond 404' '}' \
+  'import /etc/caddy/sites/*.caddy')
+f=/etc/caddy/Caddyfile
+[ -d /etc/caddy/sites ] && [ "$(cat "$f" 2>/dev/null)" = "$want" ]'''
+action = '''
+want=$(printf '%s\n' '# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.' \
+  '{' '	servers {' '		protocols h1 h2' '	}' '}' \
+  ':80 {' '	respond 404' '}' \
+  'import /etc/caddy/sites/*.caddy')
+f=/etc/caddy/Caddyfile
+orig=$(dpkg-query -W -f='${Conffiles}\n' caddy 2>/dev/null | awk -v f="$f" '$1 == f {print $2}')
+if [ "$(cat "$f" 2>/dev/null)" != "$want" ]; then
+  if [ -z "$orig" ] || [ "$(md5sum < "$f")" != "$orig  -" ]; then echo "Refusing: $f is not the packaged one. Caddy was not reconfigured." >&2; exit 1; fi
+  cp -p "$f" "$f.porthmos-orig" || exit 1
+fi
+install -d -m 0755 /etc/caddy/sites && printf '%s\n' "$want" > "$f" && chmod 0644 "$f" &&
+  caddy validate --config "$f" --adapter caddyfile >/dev/null &&
+  { ! systemctl is-active -q caddy || systemctl reload caddy; } && exit 0
+[ ! -e "$f.porthmos-orig" ] || mv "$f.porthmos-orig" "$f"
+exit 1'''
+verify = "caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null"
+# Site files stay.
+reverse = '''
+want=$(printf '%s\n' '# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.' \
+  '{' '	servers {' '		protocols h1 h2' '	}' '}' \
+  ':80 {' '	respond 404' '}' \
+  'import /etc/caddy/sites/*.caddy')
+f=/etc/caddy/Caddyfile
+[ "$(cat "$f")" = "$want" ] && mv "$f.porthmos-orig" "$f" || exit 1
+rmdir /etc/caddy/sites 2>/dev/null
+! systemctl is-active -q caddy || systemctl reload caddy'''
+
+[[steps]]
+id = "caddy-service"
+title = "Start Caddy, now and at boot"
+root = true
+check = "systemctl is-active -q caddy && systemctl is-enabled -q caddy"
+action = "systemctl enable --now caddy"
+verify = "systemctl is-active -q caddy"
+reverse = false
+
+[[steps]]
+id = "firewall-http"
+title = "Allow HTTP (80/tcp) through ufw, if ufw is installed"
+root = true
+check = '''
+command -v ufw >/dev/null || exit 0
+ufw show added | grep -qxE "ufw (allow|limit) 80/tcp( comment .*)?"'''
+action = '''
+if ufw show added | grep -qE "^ufw (deny|reject) 80(/tcp)?( |$)"; then echo 'Refusing: ufw has a rule that denies port 80; check it first.' >&2; exit 1; fi
+ufw allow 80/tcp'''
+verify = "ufw show added >/dev/null"
+reverse = "ufw delete allow 80/tcp"
+
+[[steps]]
+id = "firewall-https"
+title = "Allow HTTPS (443/tcp) through ufw, if ufw is installed"
+root = true
+check = '''
+command -v ufw >/dev/null || exit 0
+ufw show added | grep -qxE "ufw (allow|limit) 443/tcp( comment .*)?"'''
+action = '''
+if ufw show added | grep -qE "^ufw (deny|reject) 443(/tcp)?( |$)"; then echo 'Refusing: ufw has a rule that denies port 443; check it first.' >&2; exit 1; fi
+ufw allow 443/tcp'''
+verify = "ufw show added >/dev/null"
+reverse = "ufw delete allow 443/tcp"
