@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-use porthmos_api::{API_VERSION, API_VERSIONS, Message, decode, encode, negotiate};
+use porthmos_api::{API_VERSION, API_VERSIONS, Message, control, decode, encode, negotiate};
 use serde_json::Value;
 
 fn files(dir: &str) -> Vec<(String, Vec<u8>)> {
@@ -33,26 +33,11 @@ fn every_message_of_every_supported_version_reads_and_writes_unchanged() {
                 Message::Refused { .. } => "refused",
                 Message::Events { .. } => "events",
                 Message::EventBatch { .. } => "event_batch",
-                Message::Control { .. } => "control",
-                Message::ControlPage { .. } => "control_page",
-                Message::Tasks { .. } => "tasks",
-                Message::TaskPage { .. } => "task_page",
             });
         }
         assert_eq!(
             types,
-            BTreeSet::from([
-                "asking",
-                "control",
-                "control_page",
-                "event_batch",
-                "events",
-                "hello",
-                "refused",
-                "request",
-                "task_page",
-                "tasks",
-            ]),
+            BTreeSet::from(["asking", "event_batch", "events", "hello", "refused", "request"]),
             "v{version} misses a message"
         );
     }
@@ -63,7 +48,30 @@ fn each_invalid_message_is_refused_with_its_code() {
     for (name, bytes) in files("invalid") {
         let (code, _) = name.trim_end_matches(".json").rsplit_once('.').unwrap();
         assert_eq!(decode(&bytes).expect_err(&name).code, code, "{name}");
+        assert_eq!(control::decode(&bytes).expect_err(&name).code, code, "{name}");
     }
+}
+
+#[test]
+fn every_control_message_reads_and_writes_unchanged() {
+    let mut types = BTreeSet::new();
+    for version in API_VERSIONS {
+        for (name, bytes) in files(&format!("node-api/control/v{version}")) {
+            let message = control::decode(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            let written: Value = serde_json::from_slice(&control::encode(&message).unwrap()).unwrap();
+            assert_eq!(written, wire, "{name}");
+            wire["added_later"] = Value::Bool(true);
+            assert_eq!(control::decode(&serde_json::to_vec(&wire).unwrap()), Ok(message.clone()), "{name}");
+            types.insert(match message {
+                control::Message::Control { .. } => "control",
+                control::Message::ControlPage { .. } => "control_page",
+                control::Message::Tasks { .. } => "tasks",
+                control::Message::TaskPage { .. } => "task_page",
+            });
+        }
+    }
+    assert_eq!(types, BTreeSet::from(["control", "control_page", "task_page", "tasks"]));
 }
 
 /// A peer from the future: more versions, and fields we have never heard of.
