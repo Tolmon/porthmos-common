@@ -18,6 +18,10 @@ pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// The longest text in a message: a version, a capability, an identity.
 pub const MAX_TEXT_BYTES: usize = 128;
 pub const MAX_CAPABILITIES: usize = 256;
+/// The most events in one `event_batch`. A full batch of the longest events fits in `MAX_MESSAGE_BYTES`.
+pub const MAX_EVENTS_PER_BATCH: usize = 64;
+/// The capability a Node advertises when it answers `events`.
+pub const EVENTS_CAPABILITY: &str = "events";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -48,6 +52,44 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         operation_id: Option<String>,
     },
+    /// What a Node has announced since a cursor. It answers at once if it has something, else it may wait a
+    /// while and answer with an empty batch.
+    Events {
+        /// As in `Asking`.
+        subject: Subject,
+        /// The `boot` of the batch that gave `after`. Both are left out the first time, to get what is kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        boot: Option<String>,
+        /// The `next` of the last batch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+    },
+    /// The answer to `events`.
+    EventBatch {
+        /// Changes each time the Node starts.
+        boot: String,
+        /// The cursor to ask with next.
+        next: u64,
+        /// Events after the cursor asked with may be missing, so re-read the current state.
+        lost: bool,
+        /// Oldest first, at most `MAX_EVENTS_PER_BATCH`.
+        events: Vec<Event>,
+    },
+}
+
+/// A fact a Node's module announced. A hint, not the record of state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    /// Its number since the Node started.
+    pub seq: u64,
+    /// When the Node received it, in milliseconds since the Unix epoch.
+    pub at: u64,
+    /// The module it happened in.
+    pub source: String,
+    /// Such as `module.stopped`: lower case, digits, `.` and `_`. Show an unknown one as it is.
+    pub kind: String,
+    /// The name of what it happened to; may be empty.
+    pub about: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +159,13 @@ fn check(message: &Message) -> Result<(), Error> {
         let optional = [("subject.on_behalf_of", &subject.on_behalf_of), ("subject.device", &subject.device)];
         optional.into_iter().try_for_each(|(field, value)| value.as_deref().map_or(Ok(()), |value| text(field, value)))
     };
+    let code_like = |field: &str, value: &str| {
+        text(field, value)?;
+        if !value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._".contains(&byte)) {
+            return Err(invalid(format!("{field} is not lower case, digits, `.` and `_`")));
+        }
+        Ok(())
+    };
     match message {
         Message::Hello(hello) => {
             if *hello.api_versions.start() == 0 || hello.api_versions.is_empty() {
@@ -135,11 +184,30 @@ fn check(message: &Message) -> Result<(), Error> {
             subject_claim(subject)
         }
         Message::Refused { code, operation_id } => {
-            text("code", code)?;
-            if !code.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._".contains(&byte)) {
-                return Err(invalid("code is not an error code"));
-            }
+            code_like("code", code)?;
             operation_id.as_deref().map_or(Ok(()), |id| text("operation_id", id))
+        }
+        Message::Events { subject, boot, after } => {
+            if boot.is_some() != after.is_some() {
+                return Err(invalid("boot and after come together"));
+            }
+            boot.as_deref().map_or(Ok(()), |boot| text("boot", boot))?;
+            subject_claim(subject)
+        }
+        Message::EventBatch { boot, next, events, .. } => {
+            text("boot", boot)?;
+            if events.len() > MAX_EVENTS_PER_BATCH {
+                return Err(invalid("too many events"));
+            }
+            // A batch out of order or past its own cursor would make a client repeat or skip events.
+            if !events.is_sorted_by(|a, b| a.seq < b.seq) || events.last().is_some_and(|last| last.seq > *next) {
+                return Err(invalid("seq does not rise up to next"));
+            }
+            events.iter().try_for_each(|event| {
+                text("source", &event.source)?;
+                code_like("kind", &event.kind)?;
+                if event.about.is_empty() { Ok(()) } else { text("about", &event.about) }
+            })
         }
     }
 }

@@ -1,6 +1,6 @@
 # porthmos-api
 
-The messages between a Porthmos Node and its clients: `Hello`, version negotiation, who is asking, requests and refusals. Not published.
+The messages between a Porthmos Node and its clients: `Hello`, version negotiation, who is asking, requests, refusals and events. Not published.
 
 - One message is one JSON object, at most 64 KiB. Framing belongs to the transport, which must enforce the same cap while reading.
 - Both sides send `Hello` and use the highest version both speak (`negotiate`). `API_VERSION` moves only when an older peer can no longer read a message.
@@ -8,11 +8,13 @@ The messages between a Porthmos Node and its clients: `Hello`, version negotiati
 - The peer is not trusted: a message never carries roles, and the receiver checks the subject against the certificate.
 - `fixtures/node-api/vN` holds each message of version N as sent. Once a tag holds a fixture, CI refuses to change or remove it.
 - A `request` carries `operation_id`, `epoch` and `revision`. `epoch` and `revision` are 0 until there is a control plane.
+- A Node with the `events` capability answers `events` with an `event_batch`. It may hold the request a few seconds; the client asks again with `boot` and the batch's `next`. `lost` means re-read the current state.
+- An event carries names and codes only: never a path with credentials, a command or a value.
 - A side that refuses sends `refused` with the error code before it closes. It never answers a `refused`, and the other side must cope with a close without one.
 
 ## Compatibility
 
-No Node or desktop that speaks this API has been released. `request` and `refused` joined version 1 for that reason: the v0.7.0 crate does not read them. From the first released Node, a message an older peer must read needs a new version.
+No Node or desktop that speaks this API has been released. `request` and `refused` joined version 1 for that reason: the v0.7.0 crate does not read them. So did `events` and `event_batch`, which a peer only gets if it asks. From the first released Node, a message an older peer must read needs a new version.
 
 | API version | porthmos-common | Node releases | Desktop releases |
 | --- | --- | --- | --- |
