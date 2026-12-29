@@ -29,12 +29,17 @@ is refused, by the same pattern matching as in a manifest repository, which cann
 ## Docker host
 
 [`blueprints/docker-host.toml`](blueprints/docker-host.toml) gives a fresh Debian 13 or Ubuntu 26.04 server a
-firewall (ufw), Docker with Compose from the distribution's packages, and key-only SSH. It connects as root or as
+firewall (ufw), Docker with Compose from the distribution's packages, automatic security updates and
+key-only SSH. It connects as root or as
 a user with passwordless sudo.
 
 - Incoming connections are denied except the SSH port of the open connection and sshd's configured ports.
 - Published container ports listen on 127.0.0.1. A port published on a public address (`-p 0.0.0.0:80:80`) is
   reachable from outside: Docker's rules are ahead of ufw's.
+- unattended-upgrades installs updates from the security origins only and never reboots; a kernel update needs a
+  reboot by hand. The settings are in `/etc/apt/apt.conf.d/52porthmos-security-updates`. The step refuses if the
+  packaged settings were changed, other files have their own, or the apt timers are off. Reverting removes that
+  file and keeps the package, so the distribution's own defaults apply again.
 - SSH password login is turned off for every account, and root can log in only with a key. The step refuses
   unless this connection itself logged in with a key.
 
