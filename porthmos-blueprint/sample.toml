@@ -3,22 +3,13 @@ name = "sample"
 version = 1
 
 [[steps]]
-id = "curl"
-title = "Install curl"
-root = true
-check = "dpkg -s curl >/dev/null 2>&1"
-action = "DEBIAN_FRONTEND=noninteractive apt-get install -y curl"
-verify = "curl --version >/dev/null"
-reverse = "DEBIAN_FRONTEND=noninteractive apt-get remove -y curl"
-
-[[steps]]
 id = "state-directory"
 title = "Create /var/lib/porthmos-sample"
 root = true
 check = "test -d /var/lib/porthmos-sample"
 action = "install -d -m 0755 /var/lib/porthmos-sample"
 verify = "test -d /var/lib/porthmos-sample"
-reverse = "rmdir /var/lib/porthmos-sample"
+reverse = "rm -f /var/lib/porthmos-sample/updated && rmdir /var/lib/porthmos-sample"
 
 [[steps]]
 id = "package-lists"
@@ -31,3 +22,12 @@ touch /var/lib/porthmos-sample/updated
 """
 verify = "test -f /var/lib/porthmos-sample/updated"
 reverse = false
+
+[[steps]]
+id = "curl"
+title = "Install curl"
+root = true
+check = "dpkg -s curl >/dev/null 2>&1"
+action = "DEBIAN_FRONTEND=noninteractive apt-get install -y curl"
+verify = "curl --version >/dev/null"
+reverse = "DEBIAN_FRONTEND=noninteractive apt-get remove -y curl"

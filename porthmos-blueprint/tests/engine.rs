@@ -80,9 +80,9 @@ async fn revert_undoes_what_changed_and_names_what_cannot_be() {
     assert_eq!(
         outcomes,
         [
+            ("curl", &Outcome::Unchanged),
             ("package-lists", &Outcome::Irreversible),
             ("state-directory", &Outcome::Changed),
-            ("curl", &Outcome::Unchanged),
         ]
     );
     // What was there before stays.
@@ -92,7 +92,7 @@ async fn revert_undoes_what_changed_and_names_what_cannot_be() {
 #[tokio::test]
 async fn a_failed_action_stops_the_run() {
     let blueprint = Blueprint::parse(SAMPLE).unwrap();
-    let (exec, _) = server(&blueprint, "state-directory");
+    let (exec, _) = server(&blueprint, "package-lists");
     let planned = plan(&*exec, &blueprint, Checks::Approved).await.unwrap();
     let report = apply(&*exec, &planned).await;
     let outcomes: Vec<_> = report.outcomes().map(|(_, outcome)| outcome).collect();
@@ -192,7 +192,7 @@ fn titles_may_be_in_any_language() {
         "\u{62a}\u{62b}\u{628}\u{64a}\u{62a}",
     ] {
         let text = SAMPLE.replace("Install curl", title);
-        assert_eq!(Blueprint::parse(&text).unwrap().steps()[0].title, title);
+        assert_eq!(Blueprint::parse(&text).unwrap().steps()[2].title, title);
     }
 }
 
