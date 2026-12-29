@@ -109,7 +109,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Unpublished crates are left out: cargo cannot package one that depends on another.
-      - run: cargo package --workspace --exclude porthmos-api --exclude porthmos-error --exclude porthmos-exec --exclude porthmos-manifest --exclude porthmos-ops
+      - run: cargo package --workspace --exclude porthmos-api --exclude porthmos-blueprint --exclude porthmos-error --exclude porthmos-exec --exclude porthmos-manifest --exclude porthmos-ops
       - run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
