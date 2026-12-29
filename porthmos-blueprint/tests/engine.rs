@@ -234,3 +234,20 @@ fn the_security_updates_step_writes_checks_and_removes_the_same_file() {
     assert_eq!(want(&step.action), want(&step.check));
     assert_eq!(want(step.reverse.as_deref().unwrap()), want(&step.check));
 }
+
+#[test]
+fn the_caddy_blueprint_loads_and_its_commands_are_sh() {
+    let blueprint = Blueprint::parse(include_str!("../blueprints/caddy.toml")).unwrap();
+    #[cfg(unix)]
+    for step in blueprint.steps() {
+        for line in [&step.check, &step.action, &step.verify].into_iter().chain(&step.reverse) {
+            let status = std::process::Command::new("sh").args(["-n", "-c", line]).status().unwrap();
+            assert!(status.success(), "{}: {line}", step.id);
+        }
+    }
+    // The Caddyfile is repeated in three commands; a drifted copy would break idempotence or revert.
+    let step = blueprint.steps().iter().find(|step| step.id == "caddy-config").unwrap();
+    let want = |text: &str| text[..text.find("\nf=/etc/caddy/Caddyfile").unwrap()].to_owned();
+    assert_eq!(want(&step.action), want(&step.check));
+    assert_eq!(want(step.reverse.as_deref().unwrap()), want(&step.check));
+}
