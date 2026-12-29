@@ -211,3 +211,16 @@ fn credentials_are_refused_without_quoting_them() {
         assert!(!format!("{error} {error:?}").contains("hunter2") && !error.to_string().contains(token));
     }
 }
+
+#[test]
+fn the_docker_host_blueprint_loads_and_its_commands_are_sh() {
+    let blueprint = Blueprint::parse(include_str!("../blueprints/docker-host.toml")).unwrap();
+    assert_eq!(blueprint.steps().last().unwrap().id, "ssh-keys-only", "SSH must come last");
+    #[cfg(unix)]
+    for step in blueprint.steps() {
+        for line in [&step.check, &step.action, &step.verify].into_iter().chain(&step.reverse) {
+            let status = std::process::Command::new("sh").args(["-n", "-c", line]).status().unwrap();
+            assert!(status.success(), "{}: {line}", step.id);
+        }
+    }
+}

@@ -26,6 +26,20 @@ what runs. A title may be in any language, without control, bidirectional or oth
 **A blueprint is code.** Read one before running it. Do not put secrets in it: text that looks like a credential
 is refused, by the same pattern matching as in a manifest repository, which cannot catch everything.
 
+## Docker host
+
+[`blueprints/docker-host.toml`](blueprints/docker-host.toml) gives a fresh Debian 13 or Ubuntu 26.04 server a
+firewall (ufw), Docker with Compose from the distribution's packages, and key-only SSH. It connects as root or as
+a user with passwordless sudo.
+
+- Incoming connections are denied except the SSH port of the open connection and sshd's configured ports.
+- Published container ports listen on 127.0.0.1. A port published on a public address (`-p 0.0.0.0:80:80`) is
+  reachable from outside: Docker's rules are ahead of ufw's.
+- SSH password login is turned off for every account, and root can log in only with a key. The step refuses
+  unless this connection itself logged in with a key.
+
+Test it with `porthmos-harness --vm` in porthmos-access; a container has no systemd.
+
 ## Running
 
 - `plan` refuses other systems, then runs every check. Checks come from the file and run before there is a plan

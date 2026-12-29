@@ -1,0 +1,159 @@
+# Firewall (ufw), Docker and key-only SSH for a fresh Debian 13 or Ubuntu 26.04 server, reached over SSH as root
+# or as a user with passwordless sudo. SSH comes last: it refuses unless this login used a key.
+format = 1
+name = "docker-host"
+version = 1
+
+[[steps]]
+id = "ufw"
+title = "Install the ufw firewall"
+root = true
+check = "command -v ufw >/dev/null"
+action = '''
+if systemctl is-active -q firewalld; then echo 'Refusing: firewalld is running.' >&2; exit 1; fi
+apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 ufw'''
+verify = "ufw version >/dev/null"
+reverse = '''
+ufw status | grep -qx "Status: inactive" && apt-get remove -y ufw'''
+
+[[steps]]
+id = "firewall-allow-ssh"
+title = "Allow the SSH port in use (and sshd's configured ports) through the firewall"
+root = true
+check = '''
+live=$(ss -Htnp state established | awk '/"sshd/ {print $3}' | sed 's/.*://' | sort -u |
+  while read -r p; do if [ -n "$(ss -Htln "sport = :$p")" ]; then echo "$p"; fi; done)
+[ -n "$live" ] || exit 1
+rules=$(ufw show added) || exit 1
+for p in $(printf '%s\n' $live $(/usr/sbin/sshd -T | awk '$1 == "port" {print $2}') | sort -un); do echo "$rules" | grep -qxE "ufw (allow|limit) $p/tcp" || exit 1; done'''
+action = '''
+live=$(ss -Htnp state established | awk '/"sshd/ {print $3}' | sed 's/.*://' | sort -u |
+  while read -r p; do if [ -n "$(ss -Htln "sport = :$p")" ]; then echo "$p"; fi; done)
+if [ -z "$live" ]; then echo "Refusing: cannot find the port of this SSH connection." >&2; exit 1; fi
+for p in $(printf '%s\n' $live $(/usr/sbin/sshd -T | awk '$1 == "port" {print $2}') | sort -un); do ufw allow "$p/tcp" || exit 1; done'''
+verify = "ufw show added >/dev/null"
+reverse = false
+
+[[steps]]
+id = "firewall-default-deny"
+title = "Deny other incoming connections"
+root = true
+check = '''
+grep -qE '^DEFAULT_INPUT_POLICY="(DROP|REJECT)"' /etc/default/ufw'''
+action = '''
+live=$(ss -Htnp state established | awk '/"sshd/ {print $3}' | sed 's/.*://' | sort -u |
+  while read -r p; do if [ -n "$(ss -Htln "sport = :$p")" ]; then echo "$p"; fi; done)
+if [ -z "$live" ]; then echo "Refusing: cannot find the port of this SSH connection." >&2; exit 1; fi
+for p in $(printf '%s\n' $live $(/usr/sbin/sshd -T | awk '$1 == "port" {print $2}') | sort -un); do ufw allow "$p/tcp" || exit 1; done
+ufw default deny incoming'''
+verify = '''
+grep -qx 'DEFAULT_INPUT_POLICY="DROP"' /etc/default/ufw'''
+reverse = false
+
+[[steps]]
+id = "firewall-enable"
+title = "Turn the firewall on, now and at boot"
+root = true
+check = '''
+ufw status | grep -qx "Status: active" && systemctl is-enabled -q ufw'''
+action = '''
+if ufw show added | grep -qE '^ufw (route )?(deny|reject)'; then echo 'Refusing: ufw has deny rules that could block SSH; check them first.' >&2; exit 1; fi
+live=$(ss -Htnp state established | awk '/"sshd/ {print $3}' | sed 's/.*://' | sort -u |
+  while read -r p; do if [ -n "$(ss -Htln "sport = :$p")" ]; then echo "$p"; fi; done)
+if [ -z "$live" ]; then echo "Refusing: cannot find the port of this SSH connection." >&2; exit 1; fi
+for p in $(printf '%s\n' $live $(/usr/sbin/sshd -T | awk '$1 == "port" {print $2}') | sort -un); do ufw allow "$p/tcp" || exit 1; done
+ufw --force enable && systemctl enable ufw'''
+verify = '''
+ufw status | grep -qx "Status: active"'''
+reverse = "ufw --force disable"
+
+[[steps]]
+id = "docker-config"
+title = "Make published container ports listen on 127.0.0.1 unless an address is given"
+root = true
+check = '''
+[ "$(cat /etc/docker/daemon.json 2>/dev/null)" = '{"ip":"127.0.0.1","default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}}' ]'''
+action = '''
+f=/etc/docker/daemon.json
+if [ -e "$f" ]; then echo "Refusing: $f already exists." >&2; exit 1; fi
+if command -v docker >/dev/null && [ -n "$(docker ps -q)" ]; then echo "Refusing: restarting Docker would stop running containers." >&2; exit 1; fi
+install -d -m 0755 /etc/docker && printf '%s\n' '{"ip":"127.0.0.1","default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}}' > "$f" || exit 1
+if systemctl is-active -q docker; then systemctl restart docker || { rm -f "$f"; systemctl restart docker; exit 1; }; fi'''
+verify = '''
+[ "$(cat /etc/docker/daemon.json)" = '{"ip":"127.0.0.1","default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}}' ]'''
+reverse = '''
+[ "$(cat /etc/docker/daemon.json)" = '{"ip":"127.0.0.1","default-network-opts":{"bridge":{"com.docker.network.bridge.host_binding_ipv4":"127.0.0.1"}}}' ] && rm /etc/docker/daemon.json'''
+
+[[steps]]
+id = "docker"
+title = "Install Docker and Compose from the distribution's packages"
+root = true
+check = "command -v docker >/dev/null && docker compose version >/dev/null 2>&1"
+action = '''
+if command -v docker >/dev/null; then echo 'Refusing: Docker is installed without Compose; add Compose yourself.' >&2; exit 1; fi
+apt-get update || exit 1
+if grep -qx "ID=ubuntu" /etc/os-release; then set -- docker.io docker-compose-v2 docker-buildx
+else set -- docker.io docker-cli docker-compose docker-buildx; fi
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 "$@"'''
+verify = "docker compose version >/dev/null"
+reverse = '''
+c=$(docker ps -aq) || exit 1
+if [ -n "$c" ]; then echo "Refusing: there are containers; remove them first." >&2; exit 1; fi
+if grep -qx "ID=ubuntu" /etc/os-release; then set -- docker.io docker-compose-v2 docker-buildx
+else set -- docker.io docker-cli docker-compose docker-buildx; fi
+apt-get remove -y "$@"'''
+
+[[steps]]
+id = "docker-service"
+title = "Start Docker, now and at boot"
+root = true
+check = "systemctl is-active -q docker && systemctl is-enabled -q docker"
+action = "systemctl enable --now docker"
+verify = "docker info >/dev/null"
+reverse = false
+
+[[steps]]
+id = "ssh-keys-only"
+title = "Turn off SSH password login for every account and root password login (needs a key login now)"
+root = true
+check = '''
+u=${SUDO_USER:-$(id -un)}
+c=$(/usr/sbin/sshd -T -C "user=$u") || exit 1
+echo "$c" | grep -qx "passwordauthentication no" &&
+  echo "$c" | grep -qx "kbdinteractiveauthentication no" &&
+  ! echo "$c" | grep -qx "permitrootlogin yes"'''
+action = '''
+u=${SUDO_USER:-$(id -un)}
+refuse() { echo "Refusing: $1 SSH was not changed." >&2; exit 1; }
+# A parent of this command is the sshd of this connection; its log says how this login was accepted.
+p=$$
+how=
+while [ "$p" -gt 1 ] && [ -z "$how" ]; do
+  how=$(journalctl -b -q -o cat _PID="$p" _COMM=sshd-session + _PID="$p" _COMM=sshd | grep "^Accepted " | tail -n 1)
+  p=$(awk '/^PPid:/ {print $2}' "/proc/$p/status")
+done
+case $how in
+  "Accepted publickey for $u from "*) ;;
+  *) refuse "cannot verify that this connection logged in as $u with a key. Log in with a key and run again." ;;
+esac
+/usr/sbin/sshd -t || refuse "the sshd configuration is already invalid."
+c=$(/usr/sbin/sshd -T -C "user=$u") || refuse "cannot read the sshd configuration."
+echo "$c" | grep -qx "pubkeyauthentication yes" || refuse "key login is turned off in the sshd configuration."
+echo "$c" | grep -qx "authenticationmethods any" || refuse "AuthenticationMethods is set."
+root=$(echo "$c" | awk '$1 == "permitrootlogin" {print $2}')
+case $root in
+  no | forced-commands-only) [ "$u" != root ] || refuse "the configuration on disk would stop this root login." ;;
+  *) root=prohibit-password ;;
+esac
+f=/etc/ssh/sshd_config.d/00-porthmos.conf
+[ ! -e "$f" ] || refuse "$f already exists."
+printf '%s\n' "PasswordAuthentication no" "KbdInteractiveAuthentication no" "PermitRootLogin $root" > "$f" || refuse "cannot write $f."
+if /usr/sbin/sshd -t && n=$(/usr/sbin/sshd -T -C "user=$u") &&
+  echo "$n" | grep -qx "passwordauthentication no" &&
+  echo "$n" | grep -qx "kbdinteractiveauthentication no" &&
+  echo "$n" | grep -qx "pubkeyauthentication yes" &&
+  { ! systemctl is-active -q ssh || systemctl reload ssh; }; then exit 0; fi
+rm -f "$f"
+refuse "the new setting is invalid or has no effect."'''
+verify = "/usr/sbin/sshd -t && { systemctl is-active -q ssh || systemctl is-active -q ssh.socket; }"
+reverse = "rm -f /etc/ssh/sshd_config.d/00-porthmos.conf && /usr/sbin/sshd -t && { ! systemctl is-active -q ssh || systemctl reload ssh; }"
