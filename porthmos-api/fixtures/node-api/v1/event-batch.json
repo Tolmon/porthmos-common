@@ -1,0 +1,1 @@
+{"type":"event_batch","boot":"b7f3","next":44,"lost":false,"events":[{"seq":43,"at":1798549200000,"source":"proxy","kind":"certificate.expiring","about":"example.com"},{"seq":44,"at":1798549201000,"source":"deploy","kind":"module.stopped","about":""}]}

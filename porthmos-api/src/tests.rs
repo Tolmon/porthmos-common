@@ -96,6 +96,55 @@ fn a_request_and_a_refusal_have_limits_on_the_way_in_and_out() {
 }
 
 #[test]
+fn events_and_their_batches_have_limits_on_the_way_in_and_out() {
+    let text = |length: usize| "a".repeat(length);
+    let asked = |boot: Option<String>, after| Message::Events { subject: Subject::user("ann"), boot, after };
+    let event = |seq| Event { seq, at: 0, source: "proxy".into(), kind: "module.stopped".into(), about: "".into() };
+    let batch = |next, events| Message::EventBatch { boot: "b7f3".into(), next, lost: false, events };
+    // The longest of everything, every byte that can be escaped being escaped.
+    let longest = |seq| Event {
+        seq,
+        at: u64::MAX,
+        source: "\"".repeat(MAX_TEXT_BYTES),
+        kind: text(MAX_TEXT_BYTES),
+        about: "\\".repeat(MAX_TEXT_BYTES),
+    };
+    let last = u64::MAX;
+    let full = (0..MAX_EVENTS_PER_BATCH as u64).rev().map(|back| longest(last - back)).collect();
+    let full = Message::EventBatch { boot: text(MAX_TEXT_BYTES), next: last, lost: false, events: full };
+    for fits in [full, batch(0, vec![]), asked(None, None), asked(Some(text(MAX_TEXT_BYTES)), Some(last))] {
+        assert_eq!(decode(&encode(&fits).unwrap()), Ok(fits));
+    }
+    let one = |change: fn(&mut Event)| {
+        let mut changed = event(1);
+        change(&mut changed);
+        batch(1, vec![changed])
+    };
+    for over in [
+        asked(None, Some(1)),
+        asked(Some("b7f3".into()), None),
+        asked(Some(text(MAX_TEXT_BYTES + 1)), Some(1)),
+        asked(Some(text(0)), Some(1)),
+        Message::Events { subject: Subject::user("ann").with_roles(["owner"]), boot: None, after: None },
+        Message::EventBatch { boot: text(0), next: 0, lost: false, events: vec![] },
+        batch(last, (1..=MAX_EVENTS_PER_BATCH as u64 + 1).map(event).collect()),
+        batch(2, vec![event(2), event(1)]),
+        batch(2, vec![event(1), event(1)]),
+        batch(1, vec![event(2)]),
+        one(|event| event.source.clear()),
+        one(|event| event.source = "a".repeat(MAX_TEXT_BYTES + 1)),
+        one(|event| event.kind.clear()),
+        one(|event| event.kind = "Stopped now".into()),
+        one(|event| event.about = "a".repeat(MAX_TEXT_BYTES + 1)),
+        one(|event| event.about = "a\nb".into()),
+    ] {
+        assert_eq!(encode(&over).unwrap_err().code, "api.invalid_message");
+        let raw = serde_json::to_vec(&over).unwrap();
+        assert!(decode(&raw).is_err(), "{over:?}");
+    }
+}
+
+#[test]
 fn a_refusal_does_not_echo_what_the_peer_sent() {
     let error = decode(br#"{"type":"hunter2x"}"#).unwrap_err();
     assert!(!format!("{error:?}").contains("hunter2x"), "{error:?}");
