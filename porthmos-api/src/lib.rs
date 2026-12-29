@@ -4,9 +4,11 @@
 
 use std::ops::RangeInclusive;
 
+pub mod control;
+
 use porthmos_error::Error;
 use porthmos_ops::Subject;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// The newest wire version spoken here. Bumped only when an older peer can no longer read the messages.
 pub const API_VERSION: u32 = 1;
@@ -124,14 +126,17 @@ pub fn negotiate(ours: &RangeInclusive<u32>, peer: &Hello) -> Result<u32, Error>
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
+    let message = parse(bytes)?;
+    check(&message)?;
+    Ok(message)
+}
+
+fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
     if bytes.len() > MAX_MESSAGE_BYTES {
         return Err(Error::new("api.message_too_large"));
     }
     // Only the position: serde's own text can repeat what the peer sent.
-    let message = serde_json::from_slice(bytes)
-        .map_err(|error| invalid(format!("line {} column {}", error.line(), error.column())))?;
-    check(&message)?;
-    Ok(message)
+    serde_json::from_slice(bytes).map_err(|error| invalid(format!("line {} column {}", error.line(), error.column())))
 }
 
 pub fn encode(message: &Message) -> Result<Vec<u8>, Error> {
@@ -143,29 +148,32 @@ fn invalid(cause: impl std::fmt::Display) -> Error {
     Error::new("api.invalid_message").cause(cause)
 }
 
+// Control characters would let an identity forge lines in a log.
+fn text(field: &str, value: &str) -> Result<(), Error> {
+    if value.is_empty() || value.len() > MAX_TEXT_BYTES || value.chars().any(char::is_control) {
+        return Err(invalid(format!("{field} is empty, too long or holds a control character")));
+    }
+    Ok(())
+}
+
+fn subject_claim(subject: &Subject) -> Result<(), Error> {
+    if !subject.roles.is_empty() {
+        return Err(invalid("a peer does not choose its roles"));
+    }
+    text("subject.id", &subject.id)?;
+    let optional = [("subject.on_behalf_of", &subject.on_behalf_of), ("subject.device", &subject.device)];
+    optional.into_iter().try_for_each(|(field, value)| value.as_deref().map_or(Ok(()), |value| text(field, value)))
+}
+
+fn code_like(field: &str, value: &str) -> Result<(), Error> {
+    text(field, value)?;
+    if !value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._".contains(&byte)) {
+        return Err(invalid(format!("{field} is not lower case, digits, `.` and `_`")));
+    }
+    Ok(())
+}
+
 fn check(message: &Message) -> Result<(), Error> {
-    // Control characters would let an identity forge lines in a log.
-    let text = |field: &str, value: &str| {
-        if value.is_empty() || value.len() > MAX_TEXT_BYTES || value.chars().any(char::is_control) {
-            return Err(invalid(format!("{field} is empty, too long or holds a control character")));
-        }
-        Ok(())
-    };
-    let subject_claim = |subject: &Subject| {
-        if !subject.roles.is_empty() {
-            return Err(invalid("a peer does not choose its roles"));
-        }
-        text("subject.id", &subject.id)?;
-        let optional = [("subject.on_behalf_of", &subject.on_behalf_of), ("subject.device", &subject.device)];
-        optional.into_iter().try_for_each(|(field, value)| value.as_deref().map_or(Ok(()), |value| text(field, value)))
-    };
-    let code_like = |field: &str, value: &str| {
-        text(field, value)?;
-        if !value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._".contains(&byte)) {
-            return Err(invalid(format!("{field} is not lower case, digits, `.` and `_`")));
-        }
-        Ok(())
-    };
     match message {
         Message::Hello(hello) => {
             if *hello.api_versions.start() == 0 || hello.api_versions.is_empty() {
