@@ -224,3 +224,13 @@ fn the_docker_host_blueprint_loads_and_its_commands_are_sh() {
         }
     }
 }
+
+#[test]
+fn the_security_updates_step_writes_checks_and_removes_the_same_file() {
+    let blueprint = Blueprint::parse(include_str!("../blueprints/docker-host.toml")).unwrap();
+    let step = blueprint.steps().iter().find(|step| step.id == "security-updates").unwrap();
+    // The expected content is repeated in three commands; a drifted copy would break idempotence or revert.
+    let want = |text: &str| text[..text.find("\nf=/etc/apt/").unwrap()].to_owned();
+    assert_eq!(want(&step.action), want(&step.check));
+    assert_eq!(want(step.reverse.as_deref().unwrap()), want(&step.check));
+}

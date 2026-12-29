@@ -1,8 +1,8 @@
-# Firewall (ufw), Docker and key-only SSH for a fresh Debian 13 or Ubuntu 26.04 server, reached over SSH as root
+# Firewall (ufw), Docker, automatic security updates and key-only SSH for a fresh Debian 13 or Ubuntu 26.04 server, reached over SSH as root
 # or as a user with passwordless sudo. SSH comes last: it refuses unless this login used a key.
 format = 1
 name = "docker-host"
-version = 1
+version = 2
 
 [[steps]]
 id = "ufw"
@@ -111,6 +111,74 @@ check = "systemctl is-active -q docker && systemctl is-enabled -q docker"
 action = "systemctl enable --now docker"
 verify = "docker info >/dev/null"
 reverse = false
+
+[[steps]]
+id = "security-updates"
+title = "Install security updates automatically, without rebooting"
+root = true
+check = '''
+want=$(printf '%s\n' '#clear Unattended-Upgrade::Allowed-Origins;' '#clear Unattended-Upgrade::Origins-Pattern;' \
+  'Unattended-Upgrade::Origins-Pattern {' \
+  '"origin=Debian,codename=${distro_codename},label=Debian-Security";' \
+  '"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";' \
+  '"origin=Ubuntu,archive=${distro_codename}-security";' \
+  '"origin=UbuntuESMApps,archive=${distro_codename}-apps-security";' \
+  '"origin=UbuntuESM,archive=${distro_codename}-infra-security";' \
+  '};' 'Unattended-Upgrade::Automatic-Reboot "false";' \
+  'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";')
+f=/etc/apt/apt.conf.d/52porthmos-security-updates
+other=$(for c in /etc/apt/apt.conf /etc/apt/apt.conf.d/*; do
+  case ${c##*/} in 10periodic | 20auto-upgrades | 50unattended-upgrades | 52porthmos-security-updates) continue ;; esac
+  [ -f "$c" ] && grep -v '^[[:space:]]*//' "$c" | grep -qiE '(APT::Periodic|Unattended-Upgrade)(::|[[:space:]]*[{"])' && echo "$c"
+done)
+off=$(apt-config dump | grep -E '^APT::Periodic::(Enable|Update-Package-Lists|Unattended-Upgrade) "0"')
+[ -z "$other$off" ] && [ "$(cat "$f" 2>/dev/null)" = "$want" ] &&
+  [ "$(dpkg-query -W -f='${db:Status-Status}' unattended-upgrades 2>/dev/null)" = installed ] &&
+  for t in apt-daily.timer apt-daily-upgrade.timer; do systemctl is-enabled -q $t && systemctl is-active -q $t || exit 1; done'''
+action = '''
+want=$(printf '%s\n' '#clear Unattended-Upgrade::Allowed-Origins;' '#clear Unattended-Upgrade::Origins-Pattern;' \
+  'Unattended-Upgrade::Origins-Pattern {' \
+  '"origin=Debian,codename=${distro_codename},label=Debian-Security";' \
+  '"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";' \
+  '"origin=Ubuntu,archive=${distro_codename}-security";' \
+  '"origin=UbuntuESMApps,archive=${distro_codename}-apps-security";' \
+  '"origin=UbuntuESM,archive=${distro_codename}-infra-security";' \
+  '};' 'Unattended-Upgrade::Automatic-Reboot "false";' \
+  'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";')
+f=/etc/apt/apt.conf.d/52porthmos-security-updates
+refuse() { echo "Refusing: $1 Automatic updates were not configured." >&2; exit 1; }
+other=$(for c in /etc/apt/apt.conf /etc/apt/apt.conf.d/*; do
+  case ${c##*/} in 10periodic | 20auto-upgrades | 50unattended-upgrades | 52porthmos-security-updates) continue ;; esac
+  [ -f "$c" ] && grep -v '^[[:space:]]*//' "$c" | grep -qiE '(APT::Periodic|Unattended-Upgrade)(::|[[:space:]]*[{"])' && echo "$c"
+done)
+off=$(apt-config dump | grep -E '^APT::Periodic::(Enable|Update-Package-Lists|Unattended-Upgrade) "0"')
+[ -z "$other" ] || refuse "there are update settings of your own in $(echo $other)."
+[ -z "$off" ] || refuse "periodic updates are switched off."
+[ ! -e "$f" ] || [ "$(cat "$f")" = "$want" ] || refuse "$f already exists with other content."
+for n in 20auto-upgrades 50unattended-upgrades; do
+  [ ! -e /etc/apt/apt.conf.d/$n ] || cmp -s /etc/apt/apt.conf.d/$n /usr/share/unattended-upgrades/$n || refuse "/etc/apt/apt.conf.d/$n is not the packaged one."
+done
+for t in apt-daily.timer apt-daily-upgrade.timer; do systemctl is-enabled -q $t || refuse "$t is not enabled."; done
+if [ "$(dpkg-query -W -f='${db:Status-Status}' unattended-upgrades 2>/dev/null)" != installed ]; then
+  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 unattended-upgrades || exit 1
+fi
+printf '%s\n' "$want" > "$f" && chmod 0644 "$f" && apt-config dump >/dev/null || { rm -f "$f"; refuse "cannot write $f."; }
+systemctl start apt-daily.timer apt-daily-upgrade.timer'''
+verify = '''
+apt-config dump | grep -qxF 'Unattended-Upgrade::Automatic-Reboot "false";' && command -v unattended-upgrade >/dev/null'''
+# The package stays: the distribution's images ship it, and removing it would stop security updates.
+reverse = '''
+want=$(printf '%s\n' '#clear Unattended-Upgrade::Allowed-Origins;' '#clear Unattended-Upgrade::Origins-Pattern;' \
+  'Unattended-Upgrade::Origins-Pattern {' \
+  '"origin=Debian,codename=${distro_codename},label=Debian-Security";' \
+  '"origin=Debian,codename=${distro_codename}-security,label=Debian-Security";' \
+  '"origin=Ubuntu,archive=${distro_codename}-security";' \
+  '"origin=UbuntuESMApps,archive=${distro_codename}-apps-security";' \
+  '"origin=UbuntuESM,archive=${distro_codename}-infra-security";' \
+  '};' 'Unattended-Upgrade::Automatic-Reboot "false";' \
+  'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";')
+f=/etc/apt/apt.conf.d/52porthmos-security-updates
+[ "$(cat "$f")" = "$want" ] && rm "$f"'''
 
 [[steps]]
 id = "ssh-keys-only"
