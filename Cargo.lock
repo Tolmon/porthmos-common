@@ -325,7 +325,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "porthmos-api"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "porthmos-error",
  "porthmos-ops",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-audit"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "hmac",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-blueprint"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "porthmos-error",
  "porthmos-exec",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-error"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "porthmos-audit",
  "porthmos-error",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-exec"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "async-trait",
  "porthmos-error",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-manifest"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "porthmos-error",
  "porthmos-ops",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "porthmos-ops"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "porthmos-shell-risk",
  "serde",
@@ -405,14 +405,14 @@ dependencies = [
 
 [[package]]
 name = "porthmos-redact"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "porthmos-shell-risk"
-version = "0.9.0"
+version = "0.9.1"
 
 [[package]]
 name = "proc-macro2"
