@@ -23,7 +23,7 @@ fn url_with_password(value: &str) -> bool {
 }
 
 /// The lines of `text` that hold something recognised as a credential, in a value, a key or a comment.
-pub(crate) fn scan(text: &str, document: &toml_edit::Document<&str>) -> BTreeSet<usize> {
+pub fn scan(text: &str, document: &toml_edit::Document<&str>) -> BTreeSet<usize> {
     let mut lines = BTreeSet::new();
     let numbers = Lines::new(text);
     // Keys and comments. `name=value` is left out here: TOML itself is made of those.

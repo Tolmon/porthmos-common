@@ -8,6 +8,9 @@ use porthmos_exec::{CommandOutput, FakeExec, Invocation, Privilege};
 
 const SAMPLE: &str = include_str!("../sample.toml");
 
+const NOISE: &[u8] = b"\x1b[31mghp_0123456789012345678901234567890123456789\x1b(B\r\
+DB_PASSWORD=hun\0ter2\n\xe2\x80\xaeE: no space\x07\n";
+
 /// A fake Debian server: it remembers which steps are done. `broken` actions exit 1.
 fn server(blueprint: &Blueprint, broken: &'static str) -> (Arc<FakeExec>, Arc<Mutex<BTreeSet<String>>>) {
     let done = Arc::new(Mutex::new(BTreeSet::new()));
@@ -28,7 +31,7 @@ fn server(blueprint: &Blueprint, broken: &'static str) -> (Arc<FakeExec>, Arc<Mu
         }
         if let Some(step) = steps.iter().find(|step| step.action == *line) {
             if step.id == broken {
-                return ok(1);
+                return Ok(CommandOutput { status: Some(1), stderr: NOISE.to_vec(), ..Default::default() });
             }
             done.insert(step.id.clone());
             return ok(0);
@@ -94,8 +97,12 @@ async fn a_failed_action_stops_the_run() {
     let report = apply(&*exec, &planned).await;
     let outcomes: Vec<_> = report.outcomes().map(|(_, outcome)| outcome).collect();
     assert_eq!(outcomes[0], &Outcome::Changed);
-    assert!(matches!(outcomes[1], Outcome::Failed(error) if error.code == "blueprint.command_failed"));
+    assert!(matches!(outcomes[1], Outcome::Failed(error, _) if error.code == "blueprint.command_failed"));
     assert_eq!(outcomes[2], &Outcome::NotRun);
+    let Outcome::Failed(error, output) = outcomes[1] else { unreachable!() };
+    assert_eq!(output.text(), "[REDACTED:github_token]\nDB_PASSWORD=[REDACTED:secret_value]\nE: no space");
+    let logged = format!("{report:?} {error} {error:?} {output:?}");
+    assert!(!logged.contains("no space") && !logged.contains("REDACTED"), "{logged}");
     assert_eq!(actions_run(&exec, &blueprint), 2);
 }
 
@@ -137,6 +144,10 @@ fn bad_input_is_refused_without_quoting_it() {
         ("version = 1", "version = 0", "blueprint.invalid"),
         ("title = \"t\"", "title = \"t\"\nhunter2 = 1", "blueprint.invalid"),
         ("title = \"t\"", "title = \"a\\u202Eb\"", "blueprint.invalid"),
+        ("title = \"t\"", "title = \"a\\u200Bb\"", "blueprint.invalid"),
+        ("title = \"t\"", "title = \"a\\u2028b\"", "blueprint.invalid"),
+        ("title = \"t\"", "title = \"a\\nb\"", "blueprint.invalid"),
+        ("title = \"t\"", "title = \"a\\u3164b\"", "blueprint.invalid"),
         ("action = \"true\"", "action = \"  \"", "blueprint.command"),
         ("action = \"true\"", "action = \"true\\rhunter2\"", "blueprint.command"),
         ("action = \"true\"", "action = \"true\\u0000\"", "blueprint.command"),
@@ -151,4 +162,52 @@ fn bad_input_is_refused_without_quoting_it() {
     }
     assert_eq!(Blueprint::parse(&format!("{good}{step}")).unwrap_err().code, "blueprint.name");
     assert_eq!(Blueprint::parse(&"#".repeat(300_000)).unwrap_err().code, "blueprint.too_large");
+}
+
+#[tokio::test]
+async fn an_output_is_bounded_and_keeps_its_end() {
+    let text = "format = 1\nname = \"a\"\nversion = 1\n[[steps]]\nid = \"s\"\ntitle = \"t\"\n\
+                check = \"test -f a\"\naction = \"false\"\nverify = \"true\"\nreverse = false\n";
+    let blueprint = Blueprint::parse(text).unwrap();
+    let exec = FakeExec::new();
+    let answer = |status, stderr: String| {
+        let stdout = b"ID=debian\n".to_vec();
+        exec.push(Ok(CommandOutput { status: Some(status), stdout, stderr: stderr.into_bytes() }));
+    };
+    answer(0, String::new());
+    answer(1, String::new());
+    let planned = plan(&*exec, &blueprint, Checks::Approved).await.unwrap();
+    // The fake repeats its last answer: this check is the plan's and then apply's.
+    answer(1, format!("{}the end", "\u{3b1}".repeat(100_000)));
+    let report = apply(&*exec, &planned).await;
+    let Some((_, Outcome::Failed(_, output))) = report.outcomes().next() else { panic!("{report:?}") };
+    assert!(output.text().len() <= 2048 && output.text().ends_with("the end"));
+}
+
+#[test]
+fn titles_may_be_in_any_language() {
+    for title in [
+        "\u{395}\u{3b3}\u{3ba}\u{3b1}\u{3c4}\u{3ac}\u{3c3}\u{3c4}\u{3b1}\u{3c3}\u{3b7} curl",
+        "curl \u{3092}\u{5c0e}\u{5165}",
+        "\u{62a}\u{62b}\u{628}\u{64a}\u{62a}",
+    ] {
+        let text = SAMPLE.replace("Install curl", title);
+        assert_eq!(Blueprint::parse(&text).unwrap().steps()[0].title, title);
+    }
+}
+
+#[test]
+fn credentials_are_refused_without_quoting_them() {
+    let token = "ghp_0123456789012345678901234567890123456789";
+    for (from, to) in [
+        ("# never matches", format!("# {token}")),
+        ("Install curl", format!("Install {token}")),
+        ("apt-get install -y curl", "PGPASSWORD=hunter2 psql".to_owned()),
+        ("apt-get install -y curl", "curl https://:hunter2@example.com".to_owned()),
+    ] {
+        let text = format!("# never matches\n{SAMPLE}").replace(from, &to);
+        let error = Blueprint::parse(&text).unwrap_err();
+        assert_eq!(error.code, "blueprint.plaintext_secret", "{to}");
+        assert!(!format!("{error} {error:?}").contains("hunter2") && !error.to_string().contains(token));
+    }
 }

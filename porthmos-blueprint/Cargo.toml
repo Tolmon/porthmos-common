@@ -14,7 +14,10 @@ categories = ["config"]
 [dependencies]
 porthmos-error.workspace = true
 porthmos-exec.workspace = true
+porthmos-manifest.workspace = true
+porthmos-redact.workspace = true
 porthmos-shell-risk.workspace = true
+regex.workspace = true
 serde.workspace = true
 toml_edit = { version = "0.25", features = ["serde"] }
 

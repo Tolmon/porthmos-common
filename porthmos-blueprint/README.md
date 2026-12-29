@@ -19,10 +19,12 @@ reverse = "apt-get remove -y curl"         # or false: cannot be undone
 ```
 
 Every key shown is required except `root`; unknown keys are errors. Commands are lines for `sh`, without
-variables filled in by the engine. All strings in a step are printable ASCII (commands may also hold tabs and
-line feeds), so that what is shown is what runs. At most 200 steps, 8 KiB a command, 256 KiB a file.
+variables filled in by the engine. Commands are printable ASCII, tabs and line feeds, so that what is shown is
+what runs. A title may be in any language, without control, bidirectional or other invisible characters. At most
+200 steps, 200 characters a title, 8 KiB a command, 256 KiB a file.
 
-**A blueprint is code.** Read one before running it. Do not put secrets in it.
+**A blueprint is code.** Read one before running it. Do not put secrets in it: text that looks like a credential
+is refused, by the same pattern matching as in a manifest repository, which cannot catch everything.
 
 ## Running
 
@@ -33,7 +35,9 @@ line feeds), so that what is shown is what runs. At most 200 steps, 8 KiB a comm
   failure. A step whose check still fails after its action is a failure.
 - `revert` runs `reverse`, last step first, for the steps that `apply` changed.
 
-Command output is not kept: it may hold secrets.
+A failed step carries the end of what its command wrote to stderr (`ErrorOutput`): at most 2 KiB, control
+characters removed, secrets redacted. Redaction can miss a secret, so show it to the person who ran the
+blueprint and do not store or log it; `Debug` does not print it. No other command output is kept.
 
 ```rust,no_run
 use porthmos_blueprint::{Blueprint, Checks, apply, plan};

@@ -1,10 +1,10 @@
 //! Planning, applying and reverting, all through [`Exec`].
 
 use porthmos_error::Error;
-use porthmos_exec::{Command, Exec, Privilege};
+use porthmos_exec::{Command, CommandOutput, Exec, Privilege};
 use porthmos_shell_risk::is_read_only;
 
-use crate::{Blueprint, Step};
+use crate::{Blueprint, ErrorOutput, Step};
 
 /// Which checks [`plan`] may run. Checks come from the file and run before there is a plan to approve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub enum Outcome {
     /// The action (or, in [`revert`], the reverse) ran and was confirmed.
     Changed,
     /// The step stopped the run. Its command may have changed part of the server.
-    Failed(Error),
+    Failed(Error, ErrorOutput),
     /// [`revert`] only: the step changed something and says it cannot be undone.
     Irreversible,
     /// An earlier step failed.
@@ -77,7 +77,7 @@ impl Report {
     /// The error that stopped the run.
     pub fn failure(&self) -> Option<&Error> {
         self.steps.iter().find_map(|(_, outcome)| match outcome {
-            Outcome::Failed(error) => Some(error),
+            Outcome::Failed(error, _) => Some(error),
             _ => None,
         })
     }
@@ -94,7 +94,7 @@ pub async fn plan(exec: &dyn Exec, blueprint: &Blueprint, checks: Checks) -> Res
     supported_system(exec).await?;
     let mut steps = Vec::with_capacity(blueprint.steps().len());
     for step in blueprint.steps() {
-        let needed = !passes(exec, step, "check", &step.check).await?;
+        let needed = !passes(exec, step, "check", &step.check).await.map_err(|stop| stop.0)?;
         steps.push(PlannedStep { step: step.clone(), needed });
     }
     Ok(Plan { steps })
@@ -111,9 +111,9 @@ pub async fn apply(exec: &dyn Exec, plan: &Plan) -> Report {
         } else if !needed {
             Outcome::Unchanged
         } else {
-            apply_step(exec, step).await.unwrap_or_else(Outcome::Failed)
+            apply_step(exec, step).await.unwrap_or_else(Outcome::from)
         };
-        failed |= matches!(outcome, Outcome::Failed(_));
+        failed |= matches!(outcome, Outcome::Failed(..));
         steps.push((step.clone(), outcome));
     }
     Report { steps }
@@ -131,53 +131,76 @@ pub async fn revert(exec: &dyn Exec, report: &Report) -> Report {
             Outcome::NotRun
         } else {
             match &step.reverse {
-                Some(reverse) => revert_step(exec, step, reverse).await.unwrap_or_else(Outcome::Failed),
+                Some(reverse) => revert_step(exec, step, reverse).await.unwrap_or_else(Outcome::from),
                 None => Outcome::Irreversible,
             }
         };
-        failed |= matches!(outcome, Outcome::Failed(_));
+        failed |= matches!(outcome, Outcome::Failed(..));
         steps.push((step.clone(), outcome));
     }
     Report { steps }
 }
 
-async fn apply_step(exec: &dyn Exec, step: &Step) -> Result<Outcome, Error> {
+/// Why a step stopped: the error, and what its command said.
+struct Stop(Error, ErrorOutput);
+
+impl From<Error> for Stop {
+    fn from(error: Error) -> Stop {
+        Stop(error, ErrorOutput::default())
+    }
+}
+
+impl From<Stop> for Outcome {
+    fn from(Stop(error, output): Stop) -> Outcome {
+        Outcome::Failed(error, output)
+    }
+}
+
+async fn apply_step(exec: &dyn Exec, step: &Step) -> Result<Outcome, Stop> {
     if passes(exec, step, "check", &step.check).await? {
         return Ok(Outcome::Unchanged);
     }
     succeed(exec, step, "action", &step.action).await?;
     succeed(exec, step, "verify", &step.verify).await?;
     // Otherwise the next run would change the server again.
-    if !passes(exec, step, "check", &step.check).await? {
-        return Err(failure("blueprint.check_still_fails", step, "check"));
+    let check = run(exec, step, "check", &step.check).await?;
+    if check.status != Some(0) {
+        return Err(failure("blueprint.check_still_fails", step, "check", &check));
     }
     Ok(Outcome::Changed)
 }
 
-async fn revert_step(exec: &dyn Exec, step: &Step, reverse: &str) -> Result<Outcome, Error> {
-    succeed(exec, step, "reverse", reverse).await?;
+async fn revert_step(exec: &dyn Exec, step: &Step, reverse: &str) -> Result<Outcome, Stop> {
+    let reversed = succeed(exec, step, "reverse", reverse).await?;
     if passes(exec, step, "check", &step.check).await? {
-        return Err(failure("blueprint.not_reverted", step, "reverse"));
+        return Err(failure("blueprint.not_reverted", step, "reverse", &reversed));
     }
     Ok(Outcome::Changed)
 }
 
-fn failure(code: &'static str, step: &Step, key: &str) -> Error {
-    Error::new(code).affects(format!("step {} {key}", step.id))
+fn failure(code: &'static str, step: &Step, key: &str, output: &CommandOutput) -> Stop {
+    let error = Error::new(code).affects(format!("step {} {key}", step.id));
+    Stop(error, ErrorOutput::new(&output.stderr))
 }
 
-/// Runs a command of `step`: true on exit 0. No exit code at all is an error, not an answer.
-async fn passes(exec: &dyn Exec, step: &Step, key: &str, line: &str) -> Result<bool, Error> {
+/// Runs a command of `step`. No exit code at all is an error, not an answer.
+async fn run(exec: &dyn Exec, step: &Step, key: &str, line: &str) -> Result<CommandOutput, Stop> {
     let privilege = if step.root { Privilege::Root } else { Privilege::Normal };
     let output = exec.run(&Command::shell(line).privilege(privilege)).await?;
     match output.status {
-        Some(status) => Ok(status == 0),
-        None => Err(failure("blueprint.interrupted", step, key)),
+        Some(_) => Ok(output),
+        None => Err(failure("blueprint.interrupted", step, key, &output)),
     }
 }
 
-async fn succeed(exec: &dyn Exec, step: &Step, key: &str, line: &str) -> Result<(), Error> {
-    if passes(exec, step, key, line).await? { Ok(()) } else { Err(failure("blueprint.command_failed", step, key)) }
+/// True on exit 0.
+async fn passes(exec: &dyn Exec, step: &Step, key: &str, line: &str) -> Result<bool, Stop> {
+    Ok(run(exec, step, key, line).await?.status == Some(0))
+}
+
+async fn succeed(exec: &dyn Exec, step: &Step, key: &str, line: &str) -> Result<CommandOutput, Stop> {
+    let output = run(exec, step, key, line).await?;
+    if output.status == Some(0) { Ok(output) } else { Err(failure("blueprint.command_failed", step, key, &output)) }
 }
 
 async fn supported_system(exec: &dyn Exec) -> Result<(), Error> {

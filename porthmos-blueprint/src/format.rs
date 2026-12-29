@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 
 use porthmos_error::Error;
+use porthmos_manifest::credential_lines;
 use serde::Deserialize;
+
+use crate::text::INVISIBLE;
 
 /// The newest blueprint format this version reads.
 pub const FORMAT: i64 = 1;
@@ -13,7 +16,7 @@ pub const MAX_BYTES: usize = 256 * 1024;
 pub const MAX_STEPS: usize = 200;
 /// The longest command.
 pub const MAX_COMMAND_BYTES: usize = 8 * 1024;
-const MAX_TITLE_BYTES: usize = 200;
+const MAX_TITLE_CHARS: usize = 200;
 
 /// A validated blueprint. [`Blueprint::parse`] is the only way to make one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +88,10 @@ impl Blueprint {
         };
         let document = toml_edit::Document::parse(text)
             .map_err(|problem| invalid("blueprint.syntax", line(problem.span()), "not valid TOML"))?;
+        // The scan the manifest loader runs: keys, comments and decoded values.
+        if let Some(line) = credential_lines(text, &document).first() {
+            return Err(invalid("blueprint.plaintext_secret", format!("line {line}"), "looks like a credential"));
+        }
         // Checked first: a newer format would otherwise show up as unknown keys.
         if document.get("format").and_then(|item| item.as_integer()).is_some_and(|format| format > FORMAT) {
             return Err(invalid("blueprint.format_newer", "format", "newer than this version reads; update Porthmos"));
@@ -117,12 +124,16 @@ impl Blueprint {
             }
             let id = step.id;
             let at = |key: &str| format!("step {id} {key}");
-            if step.title.trim().is_empty() || step.title.len() > MAX_TITLE_BYTES || !printable(&step.title, "") {
-                return Err(invalid("blueprint.invalid", at("title"), "needs 1 to 200 printable ASCII characters"));
+            // Any language, but nothing that hides or reorders what is read.
+            if step.title.trim().is_empty()
+                || step.title.chars().count() > MAX_TITLE_CHARS
+                || INVISIBLE.is_match(&step.title)
+            {
+                return Err(invalid("blueprint.invalid", at("title"), "needs 1 to 200 visible characters"));
             }
             let command = |key: &str, text: String| {
                 // Anything else could make the plan on screen differ from what runs.
-                if text.trim().is_empty() || text.len() > MAX_COMMAND_BYTES || !printable(&text, "\n\t") {
+                if text.trim().is_empty() || text.len() > MAX_COMMAND_BYTES || !printable(&text) {
                     let cause = "needs 1 to 8192 printable ASCII characters, tabs or line feeds";
                     return Err(invalid("blueprint.command", at(key), cause));
                 }
@@ -169,6 +180,6 @@ fn is_name(text: &str) -> bool {
         && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn printable(text: &str, also: &str) -> bool {
-    text.chars().all(|c| c == ' ' || c.is_ascii_graphic() || also.contains(c))
+fn printable(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\n' | b'\t'))
 }
