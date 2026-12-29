@@ -61,6 +61,31 @@ Ubuntu 26.04 server, with a base configuration that answers 404 on port 80. It w
 - Reverting restores the packaged Caddyfile, removes the package and the firewall rules it added, and keeps the site
   files and certificates.
 
+## k3s
+
+[`blueprints/k3s-server.toml`](blueprints/k3s-server.toml) makes a Debian 13 or Ubuntu 26.04 machine a k3s
+server; [`blueprints/k3s-agent.toml`](blueprints/k3s-agent.toml) makes one an agent node of an existing cluster.
+Both download the k3s v1.37.4+k3s1 binary from its GitHub release, compare it with a pinned SHA-256 and write
+their own systemd unit; the install script is not used. A different binary already at `/usr/local/bin/k3s` is
+never replaced, so they do not upgrade.
+
+Settings are read from `/etc/rancher/k3s/config.yaml` on the machine. The server needs none. The agent needs this
+before it runs, mode 600, because a blueprint holds no secrets:
+
+```yaml
+server: https://SERVER_ADDRESS:6443
+token: the content of /var/lib/rancher/k3s/server/node-token on the server
+```
+
+- Each node needs its own hostname, or its own `node-name` in that file.
+- Traefik and ServiceLB are turned off, so nothing takes ports 80 and 443.
+- The images of the cluster's own pods are pulled by k3s at run time; the pinned checksum covers the binary only.
+- No firewall rules are added, and the server's API listens on all addresses (port 6443). Behind a firewall,
+  allow 6443/tcp on the server from the nodes; 8472/udp and 10250/tcp between the nodes, never from the internet;
+  and traffic from 10.42.0.0/16 (pods) and 10.43.0.0/16 (services).
+- Reverting stops and removes the service and the binary. Containers that are running keep running until a
+  reboot. `/var/lib/rancher/k3s` (the cluster's data on a server) and `/etc/rancher` stay.
+
 ## Running
 
 - `plan` refuses other systems, then runs every check. Checks come from the file and run before there is a plan

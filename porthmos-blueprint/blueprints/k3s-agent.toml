@@ -1,0 +1,94 @@
+# A k3s v1.37.4+k3s1 agent node on Debian 13 or Ubuntu 26.04 that joins an existing cluster. The blueprint holds no
+# secret: write /etc/rancher/k3s/config.yaml on the machine first, with the server's address and the join token.
+# No firewall rules are added. Reverting stops k3s; the node stays in the cluster until it is deleted there.
+format = 1
+name = "k3s-agent"
+version = 1
+
+[[steps]]
+id = "k3s-join-settings"
+title = "Check the server address and join token in /etc/rancher/k3s/config.yaml"
+root = true
+check = '''
+[ ! -e /etc/systemd/system/k3s.service ] && grep -qE '^server:[[:space:]]+"?https://' /etc/rancher/k3s/config.yaml && grep -qE '^token(-file)?:[[:space:]]+[^[:space:]]' /etc/rancher/k3s/config.yaml &&
+  case $(stat -c '%U %a' /etc/rancher/k3s/config.yaml) in 'root 600' | 'root 400') ;; *) exit 1 ;; esac'''
+action = '''
+if [ -e /etc/systemd/system/k3s.service ]; then echo 'Refusing: this machine is a k3s server.' >&2; exit 1; fi
+if ! { grep -qE '^server:[[:space:]]+"?https://' /etc/rancher/k3s/config.yaml && grep -qE '^token(-file)?:[[:space:]]+[^[:space:]]' /etc/rancher/k3s/config.yaml; } 2>/dev/null; then
+  echo 'Refusing: first write /etc/rancher/k3s/config.yaml (mode 600) with a server line (https://ADDRESS:6443) and a token or token-file line.' >&2; exit 1
+fi
+chown root:root /etc/rancher/k3s/config.yaml && chmod 600 /etc/rancher/k3s/config.yaml'''
+verify = '''
+[ -r /etc/rancher/k3s/config.yaml ]'''
+reverse = false
+
+[[steps]]
+id = "k3s-binary"
+title = "Download k3s v1.37.4+k3s1 and verify its checksum"
+root = true
+check = '''
+case $(uname -m) in
+  x86_64) file=k3s sum=ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107 ;;
+  aarch64) file=k3s-arm64 sum=01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0 ;;
+  *) echo 'Refusing: k3s is pinned for x86_64 and arm64 only.' >&2; exit 1 ;;
+esac
+[ -x /usr/local/bin/k3s ] && echo "$sum  /usr/local/bin/k3s" | sha256sum -c --status'''
+action = '''
+case $(uname -m) in
+  x86_64) file=k3s sum=ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107 ;;
+  aarch64) file=k3s-arm64 sum=01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0 ;;
+  *) echo 'Refusing: k3s is pinned for x86_64 and arm64 only.' >&2; exit 1 ;;
+esac
+if [ -e /usr/local/bin/k3s ]; then echo 'Refusing: /usr/local/bin/k3s is another version or build; it was not replaced.' >&2; exit 1; fi
+if ! command -v curl >/dev/null; then
+  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 curl ca-certificates || exit 1
+fi
+t=$(mktemp /usr/local/bin/k3s.XXXXXX) || exit 1
+trap 'rm -f "$t"' EXIT
+curl -fsSL --proto '=https' --retry 3 -o "$t" "https://github.com/k3s-io/k3s/releases/download/v1.37.4%2Bk3s1/$file" || exit 1
+echo "$sum  $t" | sha256sum -c --status || { echo 'Refusing: the download does not match its pinned checksum.' >&2; exit 1; }
+chmod 0755 "$t" && mv "$t" /usr/local/bin/k3s'''
+verify = '''
+/usr/local/bin/k3s --version >/dev/null'''
+reverse = '''
+case $(uname -m) in
+  x86_64) file=k3s sum=ad6b0a993104a25431e33689048daa021c446e0dbe084da22ab3efe4cea65107 ;;
+  aarch64) file=k3s-arm64 sum=01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0 ;;
+  *) echo 'Refusing: k3s is pinned for x86_64 and arm64 only.' >&2; exit 1 ;;
+esac
+[ ! -e /etc/systemd/system/k3s.service ] && [ ! -e /etc/systemd/system/k3s-agent.service ] &&
+  echo "$sum  /usr/local/bin/k3s" | sha256sum -c --status && rm /usr/local/bin/k3s'''
+
+[[steps]]
+id = "k3s-agent-service"
+title = "Join the cluster and run the agent, now and at boot"
+root = true
+check = '''
+want=$(printf '%s\n' '[Unit]' 'Description=Lightweight Kubernetes agent' 'Wants=network-online.target' 'After=network-online.target' '' '[Service]' 'Type=notify' 'KillMode=process' 'Delegate=yes' 'LimitNOFILE=1048576' 'LimitNPROC=infinity' 'LimitCORE=infinity' 'TasksMax=infinity' 'TimeoutStartSec=0' 'Restart=always' 'RestartSec=5s' 'ExecStartPre=-/sbin/modprobe br_netfilter' 'ExecStartPre=-/sbin/modprobe overlay' 'ExecStart=/usr/local/bin/k3s agent' '' '[Install]' 'WantedBy=multi-user.target')
+f=/etc/systemd/system/k3s-agent.service
+[ "$(cat "$f" 2>/dev/null)" = "$want" ] && systemctl is-enabled -q k3s-agent && systemctl is-active -q k3s-agent'''
+action = '''
+want=$(printf '%s\n' '[Unit]' 'Description=Lightweight Kubernetes agent' 'Wants=network-online.target' 'After=network-online.target' '' '[Service]' 'Type=notify' 'KillMode=process' 'Delegate=yes' 'LimitNOFILE=1048576' 'LimitNPROC=infinity' 'LimitCORE=infinity' 'TasksMax=infinity' 'TimeoutStartSec=0' 'Restart=always' 'RestartSec=5s' 'ExecStartPre=-/sbin/modprobe br_netfilter' 'ExecStartPre=-/sbin/modprobe overlay' 'ExecStart=/usr/local/bin/k3s agent' '' '[Install]' 'WantedBy=multi-user.target')
+f=/etc/systemd/system/k3s-agent.service
+refuse() { echo "Refusing: $1 The service was not changed." >&2; exit 1; }
+[ ! -e /etc/systemd/system/k3s.service ] || refuse "k3s.service exists: this machine already has the other k3s role."
+[ ! -e "$f" ] || [ "$(cat "$f" 2>/dev/null)" = "$want" ] || refuse "$f already exists with other content."
+printf '%s\n' "$want" > "$f" && systemctl daemon-reload && systemctl enable k3s-agent && systemctl start --no-block k3s-agent'''
+verify = '''
+n=$(sed -n 's/^node-name:[[:space:]]*//p' /etc/rancher/k3s/config.yaml 2>/dev/null | tr -d '"')
+[ -n "$n" ] || n=$(hostname | tr '[:upper:]' '[:lower:]')
+i=0
+until systemctl is-active -q k3s-agent &&
+  [ "$(/usr/local/bin/k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig get node "$n" -o 'jsonpath={.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; do
+  i=$((i + 1))
+  if [ "$i" -ge 100 ]; then
+    echo 'The node is not Ready after 5 minutes. The service stays on and keeps trying. Its last log lines:' >&2
+    journalctl -u k3s-agent -n 12 -o cat --no-pager >&2
+    exit 1
+  fi
+  sleep 3
+done'''
+reverse = '''
+want=$(printf '%s\n' '[Unit]' 'Description=Lightweight Kubernetes agent' 'Wants=network-online.target' 'After=network-online.target' '' '[Service]' 'Type=notify' 'KillMode=process' 'Delegate=yes' 'LimitNOFILE=1048576' 'LimitNPROC=infinity' 'LimitCORE=infinity' 'TasksMax=infinity' 'TimeoutStartSec=0' 'Restart=always' 'RestartSec=5s' 'ExecStartPre=-/sbin/modprobe br_netfilter' 'ExecStartPre=-/sbin/modprobe overlay' 'ExecStart=/usr/local/bin/k3s agent' '' '[Install]' 'WantedBy=multi-user.target')
+f=/etc/systemd/system/k3s-agent.service
+[ "$(cat "$f" 2>/dev/null)" = "$want" ] && systemctl disable --now k3s-agent && rm "$f" && systemctl daemon-reload'''
