@@ -16,6 +16,9 @@ pub const MAX_LISTENING: usize = 256;
 pub const MAX_CONTAINERS: usize = 256;
 /// Of one container.
 pub const MAX_PORTS: usize = 64;
+pub const MAX_SERVICES: usize = 2000;
+/// Of one interface.
+pub const MAX_ADDRESSES: usize = 64;
 /// The longest name, path or address in a report.
 pub const MAX_NAME_BYTES: usize = 256;
 /// The longest encoded report, leaving room in a message for its frame.
@@ -60,6 +63,9 @@ pub struct Report {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub containers: Option<Vec<Container>>,
+    /// systemd's services, loaded or only installed. Left out when they could not be asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<Service>>,
     /// Some entries did not fit.
     #[serde(default)]
     pub truncated: bool,
@@ -129,6 +135,9 @@ pub struct Interface {
     pub rx_per_second: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_per_second: Option<u64>,
+    /// Each with its prefix, such as `10.0.0.2/24`; none when they could not be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +176,20 @@ pub struct Port {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public: Option<u16>,
     pub protocol: String,
+}
+
+/// systemd's words for a service, such as `active` and `enabled`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Service {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub load: String,
+    pub active: String,
+    pub sub: String,
+    /// What happens to it at boot, if it has a unit file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot: Option<String>,
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
@@ -224,6 +247,7 @@ fn check_report(report: &Report) -> Result<(), Error> {
         || report.listening.len() > MAX_LISTENING
         || report.problems.len() > MAX_DISKS
         || report.containers.as_ref().is_some_and(|all| all.len() > MAX_CONTAINERS)
+        || report.services.as_ref().is_some_and(|all| all.len() > MAX_SERVICES)
     {
         return Err(invalid("too many entries"));
     }
@@ -239,6 +263,10 @@ fn check_report(report: &Report) -> Result<(), Error> {
     for interface in &report.interfaces {
         name("interface", &interface.name)?;
         interface.mac.as_deref().map_or(Ok(()), |mac| name("mac", mac))?;
+        if interface.addresses.len() > MAX_ADDRESSES {
+            return Err(invalid("too many addresses"));
+        }
+        interface.addresses.iter().try_for_each(|address| name("address", address))?;
     }
     report.listening.iter().try_for_each(|socket| name("local", &socket.local))?;
     for container in report.containers.iter().flatten() {
@@ -254,5 +282,37 @@ fn check_report(report: &Report) -> Result<(), Error> {
             port.ip.as_deref().map_or(Ok(()), |ip| name("ip", ip))?;
         }
     }
+    for service in report.services.iter().flatten() {
+        let Service { name: called, description, load, active, sub, boot } = service;
+        for value in [called, description, load, active, sub].into_iter().chain(boot) {
+            name("service", value)?;
+        }
+    }
     report.problems.iter().try_for_each(|problem| code_like("problem", problem))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn services_and_addresses_are_optional_bounded_and_checked() {
+        // As a Node from before them sends it.
+        let old = br#"{"at":1,"interfaces":[{"name":"eth0","rx_bytes":0,"tx_bytes":0}]}"#;
+        let report = decode_report(old).unwrap();
+        assert_eq!((&report.services, report.interfaces[0].addresses.len()), (&None, 0));
+
+        let service = Service { name: "ssh.service".into(), ..Service::default() };
+        let mut report = Report { services: Some(vec![service]), ..report };
+        report.interfaces[0].addresses = vec!["10.0.0.2/24".into()];
+        assert_eq!(decode_report(&encode_report(&report).unwrap()), Ok(report.clone()));
+
+        report.interfaces[0].addresses = vec![String::new(); MAX_ADDRESSES + 1];
+        assert!(encode_report(&report).is_err());
+        report.interfaces[0].addresses = vec!["a\nb".into()];
+        assert!(encode_report(&report).is_err());
+        report.interfaces.clear();
+        report.services = Some(vec![Service { description: "a\u{1b}b".into(), ..Service::default() }]);
+        assert!(encode_report(&report).is_err());
+    }
 }

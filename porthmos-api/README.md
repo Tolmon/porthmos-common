@@ -11,7 +11,7 @@ The messages between a Porthmos Node and its clients: `Hello`, version negotiati
 - A Node with the `events` capability answers `events` with an `event_batch`. It may hold the request a few seconds; the client asks again with `boot` and the batch's `next`. `lost` means re-read the current state.
 - An event carries names and codes only: never a path with credentials, a command or a value.
 - A Node with the `control` capability answers the messages of the `control` module: `control` with a `control_page` (inventory and desired state) and `tasks` with a `task_page` (queued work and results). One page per connection; ask again with `after` set to `next`. Nothing on the wire changes or queues anything.
-- A Node with the `discovery` capability answers `discovery` of the `discovery` module with a `discovery_report`: its newest reading of the server, or none yet. It holds what the Node can read without root, and Docker's containers as its privileged helper lists them; no services yet.
+- A Node with the `discovery` capability answers `discovery` of the `discovery` module with a `discovery_report`: its newest reading of the server, or none yet. It holds what the Node can read without root, and what its privileged helper lists: Docker's containers, systemd's services and the interface addresses.
 - A side that refuses sends `refused` with the error code before it closes. It never answers a `refused`, and the other side must cope with a close without one.
 
 ## Compatibility
