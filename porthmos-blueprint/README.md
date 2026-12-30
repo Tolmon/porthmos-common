@@ -90,9 +90,24 @@ token: the content of /var/lib/rancher/k3s/server/node-token on the server
 - Each node needs its own hostname, or its own `node-name` in that file.
 - Traefik and ServiceLB are turned off, so nothing takes ports 80 and 443.
 - The images of the cluster's own pods are pulled by k3s at run time; the pinned checksum covers the binary only.
-- No firewall rules are added, and the server's API listens on all addresses (port 6443). Behind a firewall,
-  allow 6443/tcp on the server from the nodes; 8472/udp and 10250/tcp between the nodes, never from the internet;
-  and traffic from 10.42.0.0/16 (pods) and 10.43.0.0/16 (services).
+- The server's API listens on all addresses (port 6443). Where ufw is active (after the Docker host blueprint),
+  list the nodes of the cluster in `/etc/porthmos/k3s-nodes` on every node, before running the blueprint:
+
+  ```sh
+  sudo install -d -m 755 /etc/porthmos && printf '%s\n' 10.0.0.11 10.0.0.12 | sudo tee /etc/porthmos/k3s-nodes
+  ```
+
+  One IPv4 address per line, nothing else: the address each node sends from, the same file everywhere (a node may
+  list itself). The file and its directory must belong to root and be writable by nobody else, or the step
+  refuses. From those addresses only, ufw then allows 8472/udp and 10250/tcp on every node, 6443/tcp on servers,
+  and 2379-2380/tcp on a server whose `config.yaml` has a `cluster-init` or `server` line. Traffic from pods
+  (10.42.0.0/16) is allowed on the `cni0` and `flannel.1` interfaces, never on a network card. **Without the file
+  no rule is added, and pods and nodes are blocked by ufw;** for a single server, create it empty. After changing
+  or removing the file, run the blueprint again: rules it added (comment `porthmos-k3s`) follow the file, others
+  are left alone. For a new node, update the file on the other nodes and run them before it joins.
+- ufw is never installed or turned on; after turning it on, run the blueprint again. The rules assume k3s's
+  default flannel VXLAN and pod range; with other `flannel-backend` or `cluster-cidr` settings, write your own.
+  NodePort services stay closed.
 - Reverting stops and removes the service and the binary. Containers that are running keep running until a
   reboot. `/var/lib/rancher/k3s` (the cluster's data on a server) and `/etc/rancher` stay.
 
