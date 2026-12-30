@@ -13,6 +13,9 @@ pub const CAPABILITY: &str = "discovery";
 pub const MAX_DISKS: usize = 64;
 pub const MAX_INTERFACES: usize = 64;
 pub const MAX_LISTENING: usize = 256;
+pub const MAX_CONTAINERS: usize = 256;
+/// Of one container.
+pub const MAX_PORTS: usize = 64;
 /// The longest name, path or address in a report.
 pub const MAX_NAME_BYTES: usize = 256;
 /// The longest encoded report, leaving room in a message for its frame.
@@ -53,6 +56,10 @@ pub struct Report {
     /// Sockets waiting for connections.
     #[serde(default)]
     pub listening: Vec<Listening>,
+    /// Docker's containers, running or not. Left out when they could not be asked for, which is not the same as
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub containers: Option<Vec<Container>>,
     /// Some entries did not fit.
     #[serde(default)]
     pub truncated: bool,
@@ -138,6 +145,30 @@ pub struct Listening {
     pub local: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Container {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    /// Docker's word, such as `running`.
+    pub state: String,
+    /// Docker's text, such as `Up 2 hours`.
+    pub status: String,
+    #[serde(default)]
+    pub ports: Vec<Port>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Port {
+    /// The host address it is published on, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+    pub private: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<u16>,
+    pub protocol: String,
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
     let message = parse(bytes)?;
     check(&message)?;
@@ -192,6 +223,7 @@ fn check_report(report: &Report) -> Result<(), Error> {
         || report.interfaces.len() > MAX_INTERFACES
         || report.listening.len() > MAX_LISTENING
         || report.problems.len() > MAX_DISKS
+        || report.containers.as_ref().is_some_and(|all| all.len() > MAX_CONTAINERS)
     {
         return Err(invalid("too many entries"));
     }
@@ -209,5 +241,18 @@ fn check_report(report: &Report) -> Result<(), Error> {
         interface.mac.as_deref().map_or(Ok(()), |mac| name("mac", mac))?;
     }
     report.listening.iter().try_for_each(|socket| name("local", &socket.local))?;
+    for container in report.containers.iter().flatten() {
+        if container.ports.len() > MAX_PORTS {
+            return Err(invalid("too many ports"));
+        }
+        let Container { id, name: called, image, state, status, ports } = container;
+        for value in [id, called, image, state, status] {
+            name("container", value)?;
+        }
+        for port in ports {
+            name("protocol", &port.protocol)?;
+            port.ip.as_deref().map_or(Ok(()), |ip| name("ip", ip))?;
+        }
+    }
     report.problems.iter().try_for_each(|problem| code_like("problem", problem))
 }
