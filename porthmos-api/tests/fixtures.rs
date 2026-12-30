@@ -114,6 +114,24 @@ fn a_report_is_bounded_in_count_text_and_size() {
     }
 }
 
+#[test]
+fn containers_are_bounded_like_the_rest_and_none_is_not_unknown() {
+    use discovery::{Container, MAX_CONTAINERS, MAX_PORTS, Port, Report, decode_report, encode_report};
+    let with = |containers| Report { containers: Some(containers), ..Report::default() };
+    for report in [Report::default(), with(vec![])] {
+        assert_eq!(decode_report(&encode_report(&report).unwrap()), Ok(report));
+    }
+    for over in [
+        vec![Container::default(); MAX_CONTAINERS + 1],
+        vec![Container { ports: vec![Port::default(); MAX_PORTS + 1], ..Container::default() }],
+        vec![Container { image: "a\nb".into(), ..Container::default() }],
+        vec![Container { ports: vec![Port { protocol: "\n".into(), ..Port::default() }], ..Container::default() }],
+    ] {
+        assert!(encode_report(&with(over.clone())).is_err(), "{over:?}");
+        assert!(decode_report(&serde_json::to_vec(&with(over)).unwrap()).is_err());
+    }
+}
+
 /// A peer from the future: more versions, and fields we have never heard of.
 #[test]
 fn a_newer_peer_is_understood_at_our_version() {
