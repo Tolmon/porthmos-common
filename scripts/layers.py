@@ -16,6 +16,7 @@ ALLOWED = {
     ],
     "porthmos-error": ["porthmos-audit", "porthmos-ops", "porthmos-redact"],
     "porthmos-exec": ["porthmos-error"],
+    "porthmos-log": [],
     "porthmos-manifest": ["porthmos-error", "porthmos-ops", "porthmos-redact"],
     "porthmos-ops": ["porthmos-shell-risk"],
     "porthmos-redact": [],
