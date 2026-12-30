@@ -55,8 +55,8 @@ const REPORTS: &[Program] = &[
 // Allowed only after a pipe, with no file to read or write.
 #[rustfmt::skip]
 const FILTERS: &[Program] = &[
-    program("head", "qv", "nc", &["lines=", "bytes=", "quiet", "verbose"], Nothing),
-    program("tail", "qv", "nc", &["lines=", "bytes=", "quiet", "verbose"], Nothing),
+    program("head", "0123456789qv", "nc", &["lines=", "bytes=", "quiet", "verbose"], Nothing),
+    program("tail", "0123456789qv", "nc", &["lines=", "bytes=", "quiet", "verbose"], Nothing),
     program("wc", "clLmw", "", &["bytes", "chars", "lines", "words", "max-line-length"], Nothing),
     program("sort", "bdfghiMnrRsuVz", "kt", &["reverse", "numeric-sort", "human-numeric-sort", "version-sort",
         "unique", "ignore-case", "key=", "field-separator="], Nothing),
