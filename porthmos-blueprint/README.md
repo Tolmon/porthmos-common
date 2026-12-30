@@ -26,6 +26,11 @@ what runs. A title may be in any language, without control, bidirectional or oth
 **A blueprint is code.** Read one before running it. Do not put secrets in it: text that looks like a credential
 is refused, by the same pattern matching as in a manifest repository, which cannot catch everything.
 
+## Built-in blueprints
+
+The files below are in the crate as `DOCKER_HOST`, `CADDY`, `K3S_SERVER`, `K3S_AGENT` and `SSH_CA`; `BUILT_IN`
+lists all of them.
+
 ## Docker host
 
 [`blueprints/docker-host.toml`](blueprints/docker-host.toml) gives a fresh Debian 13 or Ubuntu 26.04 server a

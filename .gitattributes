@@ -1,0 +1,2 @@
+# The engine takes line feeds only, also in a checkout on Windows.
+porthmos-blueprint/blueprints/*.toml text eol=lf

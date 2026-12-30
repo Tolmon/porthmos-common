@@ -18,5 +18,20 @@ pub use engine::{Checks, Outcome, Plan, PlannedStep, Report, apply, plan, revert
 pub use format::{Blueprint, FORMAT, MAX_BYTES, MAX_COMMAND_BYTES, MAX_STEPS, Step};
 pub use text::ErrorOutput;
 
+/// The `docker-host` blueprint: firewall, Docker, security updates and key-only SSH. See the README.
+pub const DOCKER_HOST: &str = include_str!("../blueprints/docker-host.toml");
+
+/// The `caddy` blueprint: Caddy with a base configuration that loads one file per site. See the README.
+pub const CADDY: &str = include_str!("../blueprints/caddy.toml");
+
+/// The `k3s-server` blueprint: a k3s server. See the README.
+pub const K3S_SERVER: &str = include_str!("../blueprints/k3s-server.toml");
+
+/// The `k3s-agent` blueprint: an agent node of an existing k3s cluster. See the README.
+pub const K3S_AGENT: &str = include_str!("../blueprints/k3s-agent.toml");
+
 /// The `ssh-ca` blueprint: a server trusts the CA named in `/etc/porthmos/ssh-ca`. See the README.
 pub const SSH_CA: &str = include_str!("../blueprints/ssh-ca.toml");
+
+/// Every blueprint that comes with this crate, in the order to offer them.
+pub const BUILT_IN: &[&str] = &[DOCKER_HOST, CADDY, K3S_SERVER, K3S_AGENT, SSH_CA];
