@@ -29,6 +29,10 @@ pub enum Message {
         subject: Subject,
         from: u64,
         to: u64,
+        /// In milliseconds: one sample for each such stretch, its `at` the stretch's start (a multiple of
+        /// `step`, so it can be before `from`), averaged as a `Sample` is. Left out, the samples as recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<u64>,
     },
     /// The answer to `metrics`.
     MetricsPage {
@@ -98,9 +102,12 @@ pub fn encode(message: &Message) -> Result<Vec<u8>, Error> {
 
 fn check(message: &Message) -> Result<(), Error> {
     match message {
-        Message::Metrics { subject, from, to } => {
+        Message::Metrics { subject, from, to, step } => {
             if from > to {
                 return Err(invalid("from is after to"));
+            }
+            if *step == Some(0) {
+                return Err(invalid("a step is not zero"));
             }
             subject_claim(subject)
         }
