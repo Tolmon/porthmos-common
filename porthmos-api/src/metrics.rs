@@ -1,0 +1,139 @@
+//! What a Node recorded about its server over time. Sent only to a Node that advertises `CAPABILITY`, after
+//! `hello`, one question and one page per connection. A set of its own, like `crate::discovery`.
+
+use porthmos_error::Error;
+use porthmos_ops::Subject;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    MAX_MESSAGE_BYTES,
+    discovery::{Disk, MAX_NAME_BYTES, Memory},
+    invalid, parse, subject_claim,
+};
+
+/// The capability a Node advertises when it answers `metrics`.
+pub const CAPABILITY: &str = "metrics";
+/// The most samples in one page. A page may hold fewer, to fit in a message.
+pub const MAX_SAMPLES: usize = 512;
+/// Of one sample. A Node leaves the rest out and says so in `truncated`.
+pub const MAX_SAMPLE_DISKS: usize = 16;
+pub const MAX_SAMPLE_INTERFACES: usize = 16;
+pub const MAX_SAMPLE_CONTAINERS: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Message {
+    /// The samples from `from` to `to`, both included, in milliseconds since the Unix epoch.
+    Metrics {
+        /// As in `Asking`.
+        subject: Subject,
+        from: u64,
+        to: u64,
+    },
+    /// The answer to `metrics`.
+    MetricsPage {
+        /// Oldest first, at most `MAX_SAMPLES`.
+        samples: Vec<Sample>,
+        /// Ask again with this as `from` for the rest; left out when there is no more.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next: Option<u64>,
+    },
+}
+
+/// One stretch of time on a server. CPU and traffic are averages over it, the rest is as last read. A figure
+/// that could not be read is left out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    /// When the stretch began, in milliseconds since the Unix epoch.
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<f32>,
+    /// Over one minute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<Memory>,
+    #[serde(default)]
+    pub disks: Vec<Disk>,
+    #[serde(default)]
+    pub interfaces: Vec<Traffic>,
+    /// Left out when Docker could not be asked; empty when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub containers: Option<Vec<ContainerState>>,
+    /// Some entries did not fit.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Traffic {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_per_second: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_per_second: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerState {
+    pub name: String,
+    /// Docker's word, such as `running`.
+    pub state: String,
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
+    let message = parse(bytes)?;
+    check(&message)?;
+    Ok(message)
+}
+
+pub fn encode(message: &Message) -> Result<Vec<u8>, Error> {
+    check(message)?;
+    let bytes = serde_json::to_vec(message).map_err(invalid)?;
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return Err(Error::new("api.message_too_large"));
+    }
+    Ok(bytes)
+}
+
+fn check(message: &Message) -> Result<(), Error> {
+    match message {
+        Message::Metrics { subject, from, to } => {
+            if from > to {
+                return Err(invalid("from is after to"));
+            }
+            subject_claim(subject)
+        }
+        Message::MetricsPage { samples, next } => {
+            if samples.len() > MAX_SAMPLES {
+                return Err(invalid("too many samples"));
+            }
+            // Out of order, or not before its own cursor, would make a client repeat or skip samples.
+            let past = samples.last().zip(*next).is_some_and(|(last, next)| next <= last.at);
+            if past || !samples.is_sorted_by(|a, b| a.at < b.at) {
+                return Err(invalid("at does not rise up to next"));
+            }
+            samples.iter().try_for_each(check_sample)
+        }
+    }
+}
+
+fn check_sample(sample: &Sample) -> Result<(), Error> {
+    let containers = sample.containers.as_deref().unwrap_or_default();
+    if sample.disks.len() > MAX_SAMPLE_DISKS
+        || sample.interfaces.len() > MAX_SAMPLE_INTERFACES
+        || containers.len() > MAX_SAMPLE_CONTAINERS
+    {
+        return Err(invalid("too many entries"));
+    }
+    let disks = sample.disks.iter().flat_map(|disk| [&disk.mount, &disk.device]);
+    let interfaces = sample.interfaces.iter().map(|interface| &interface.name);
+    let containers = containers.iter().flat_map(|container| [&container.name, &container.state]);
+    // The names come from the server and are shown by a client.
+    for name in disks.chain(interfaces).chain(containers) {
+        if name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
+            return Err(invalid("a name is too long or holds a control character"));
+        }
+    }
+    Ok(())
+}
