@@ -127,7 +127,7 @@ fn a_page_is_bounded_and_rises_up_to_its_cursor() {
     let at = |at| Sample { at, ..Sample::default() };
     let page = |samples, next| Message::MetricsPage { samples, next };
     assert!(encode(&page(vec![at(1), at(2)], Some(3))).is_ok());
-    let container = ContainerState { name: "a".into(), state: "running".into() };
+    let container = ContainerState { name: "a".into(), state: "running".into(), ..ContainerState::default() };
     let with = |containers| Sample { containers: Some(containers), ..Sample::default() };
     for over in [
         page(vec![at(2), at(1)], None),

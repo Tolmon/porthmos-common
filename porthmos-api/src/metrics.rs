@@ -83,6 +83,12 @@ pub struct ContainerState {
     pub name: String,
     /// Docker's word, such as `running`.
     pub state: String,
+    /// Thousandths of one CPU, averaged over the stretch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u32>,
+    /// Without the file cache it can give back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {

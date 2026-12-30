@@ -165,6 +165,13 @@ pub struct Container {
     pub status: String,
     #[serde(default)]
     pub ports: Vec<Port>,
+    /// Thousandths of one CPU used since the reading before, so 1500 is one and a half. Left out for one
+    /// that does not run, and on the first reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u32>,
+    /// Without the file cache it can give back. Left out for one that does not run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,7 +280,7 @@ fn check_report(report: &Report) -> Result<(), Error> {
         if container.ports.len() > MAX_PORTS {
             return Err(invalid("too many ports"));
         }
-        let Container { id, name: called, image, state, status, ports } = container;
+        let Container { id, name: called, image, state, status, ports, .. } = container;
         for value in [id, called, image, state, status] {
             name("container", value)?;
         }
