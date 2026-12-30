@@ -1,0 +1,1 @@
+{"type":"set_item","subject":{"kind":"user","id":"ann"},"operation_id":"a1","epoch":0,"kind":"desired","name":"shop/prod/web","body":{"replicas":2}}

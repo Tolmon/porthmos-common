@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-use porthmos_api::{API_VERSION, API_VERSIONS, Message, control, decode, discovery, encode, metrics, negotiate};
+use porthmos_api::{API_VERSION, API_VERSIONS, Message, control, decode, discovery, encode, metrics, negotiate, write};
 use serde_json::Value;
 
 fn files(dir: &str) -> Vec<(String, Vec<u8>)> {
@@ -51,6 +51,7 @@ fn each_invalid_message_is_refused_with_its_code() {
         assert_eq!(control::decode(&bytes).expect_err(&name).code, code, "{name}");
         assert_eq!(discovery::decode(&bytes).expect_err(&name).code, code, "{name}");
         assert_eq!(metrics::decode(&bytes).expect_err(&name).code, code, "{name}");
+        assert_eq!(write::decode(&bytes).expect_err(&name).code, code, "{name}");
     }
 }
 
@@ -187,5 +188,41 @@ fn a_newer_peer_is_understood_at_our_version() {
         wire["added_later"] = Value::Bool(true);
         let newer = decode(&serde_json::to_vec(&wire).unwrap());
         assert_eq!(newer, decode(&bytes), "{name}");
+    }
+}
+
+#[test]
+fn every_write_message_reads_and_writes_unchanged() {
+    let mut types = BTreeSet::new();
+    for version in API_VERSIONS {
+        for (name, bytes) in files(&format!("node-api/write/v{version}")) {
+            let message = write::decode(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            let written: Value = serde_json::from_slice(&write::encode(&message).unwrap()).unwrap();
+            assert_eq!(written, wire, "{name}");
+            wire["added_later"] = Value::Bool(true);
+            assert_eq!(write::decode(&serde_json::to_vec(&wire).unwrap()), Ok(message.clone()), "{name}");
+            types.insert(match message {
+                write::Message::SetItem { .. } => "set_item",
+                write::Message::RemoveItem { .. } => "remove_item",
+                write::Message::QueueTask { .. } => "queue_task",
+                write::Message::Changed { .. } => "changed",
+                write::Message::TaskQueued { .. } => "task_queued",
+            });
+        }
+    }
+    assert_eq!(types, BTreeSet::from(["changed", "queue_task", "remove_item", "set_item", "task_queued"]));
+}
+
+#[test]
+fn a_write_is_bounded_and_carries_no_roles() {
+    let set = |name: &str, roles: &str| {
+        format!(
+            r#"{{"type":"set_item","subject":{{"kind":"user","id":"ann"{roles}}},"operation_id":"a","epoch":0,"kind":"desired","name":"{name}","body":{{}}}}"#
+        )
+    };
+    assert!(write::decode(set("web", "").as_bytes()).is_ok());
+    for over in [set("", ""), set(&"a".repeat(129), ""), set("a\\nb", ""), set("web", r#","roles":["owner"]"#)] {
+        assert!(write::decode(over.as_bytes()).is_err(), "{over}");
     }
 }
