@@ -208,10 +208,25 @@ fn every_write_message_reads_and_writes_unchanged() {
                 write::Message::QueueTask { .. } => "queue_task",
                 write::Message::Changed { .. } => "changed",
                 write::Message::TaskQueued { .. } => "task_queued",
+                write::Message::SetSecret { .. } => "set_secret",
+                write::Message::DeleteSecret { .. } => "delete_secret",
+                write::Message::SecretSet { .. } => "secret_set",
+                write::Message::SecretDeleted { .. } => "secret_deleted",
             });
         }
     }
-    assert_eq!(types, BTreeSet::from(["changed", "queue_task", "remove_item", "set_item", "task_queued"]));
+    let every = [
+        "changed",
+        "delete_secret",
+        "queue_task",
+        "remove_item",
+        "secret_deleted",
+        "secret_set",
+        "set_item",
+        "set_secret",
+        "task_queued",
+    ];
+    assert_eq!(types, BTreeSet::from(every));
 }
 
 #[test]
@@ -225,4 +240,25 @@ fn a_write_is_bounded_and_carries_no_roles() {
     for over in [set("", ""), set(&"a".repeat(129), ""), set("a\\nb", ""), set("web", r#","roles":["owner"]"#)] {
         assert!(write::decode(over.as_bytes()).is_err(), "{over}");
     }
+}
+
+#[test]
+fn a_secret_is_bounded_and_never_shown() {
+    let value = "hunter2-correct-horse";
+    let set = |reference: &str| {
+        format!(
+            r#"{{"type":"set_secret","subject":{{"kind":"user","id":"ann"}},"operation_id":"a","epoch":0,"reference":"{reference}","value":"{value}"}}"#
+        )
+    };
+    let longest = format!("secret://{0}/{0}/{0}", "a".repeat(63));
+    let message = write::decode(set(&longest).as_bytes()).unwrap();
+    assert!(!format!("{message:?}").contains("hunter2"), "{message:?}");
+    for over in [set(""), set(&format!("{longest}a")), set("a\\nb")] {
+        let error = write::decode(over.as_bytes()).unwrap_err();
+        assert!(!format!("{error:?} {error}").contains("hunter2"), "{error:?}");
+    }
+    // Not a string: the parser's own message would quote it.
+    let number = set(&longest).replace(&format!("\"{value}\""), "987654321");
+    let error = write::decode(number.as_bytes()).unwrap_err();
+    assert!(!format!("{error:?} {error}").contains("987654321"), "{error:?}");
 }
