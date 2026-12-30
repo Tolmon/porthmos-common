@@ -66,10 +66,14 @@ Ubuntu 26.04 server, with a base configuration that answers 404 on port 80. It w
   one, run the blueprint again. HTTP/3 is off, so 443/udp stays closed.
 - The steps refuse if something else listens on port 80 or 443 before the install, if the Caddyfile is not the
   packaged one, or if ufw denies one of the ports.
-- Caddy's admin API stays at its default, localhost:2019: every local user of the server can change the
-  configuration through it.
+- Caddy's admin API, which can rewrite the whole configuration, is on the Unix socket
+  `/run/porthmos-caddy/admin.sock`, not localhost:2019: only Caddy, root and members of the `porthmos-caddy` group
+  can open it. The [Node](https://github.com/Tolmon/porthmos-node)'s proxy module is such a member, and writes its
+  routes to `/var/lib/porthmos-caddy/routes.caddy`, which the Caddyfile imports. A drop-in gives `caddy.service`
+  `UMask=0007`.
+- A server set up with version 1 of the blueprint is moved over by running it again. Caddy restarts.
 - Reverting restores the packaged Caddyfile, removes the package and the firewall rules it added, and keeps the site
-  files and certificates.
+  files and certificates. The Node's routes are removed; the `porthmos-caddy` group stays.
 
 ## k3s
 
