@@ -9,20 +9,30 @@ pub use read_only::is_read_only;
 const HARMLESS_TARGET: &str = "/dev/null";
 const MAX_NESTED_SHELLS: usize = 4;
 
+/// Allow and deny patterns for command lines. A pattern is matched against a command's words joined by single
+/// spaces; `*` stands for any text, and a trailing ` *` also matches the command alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandRules {
+    /// Every command in a line must match one of these for the line to be allowed.
     pub allow: Vec<String>,
+    /// Any command in a line that matches one of these denies the whole line.
     pub deny: Vec<String>,
 }
 
+/// What [`CommandRules::judge`] decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ruling {
+    /// A deny pattern matched.
     Denied,
+    /// No deny pattern matched, and allow patterns cover everything the line runs.
     Allowed,
+    /// Neither: ask.
     Unlisted,
 }
 
 impl CommandRules {
+    /// The allow patterns that would let exactly this line through, for an "always allow" button. `None` when no
+    /// pattern could, for example with redirects, expansions or a literal `*`.
     pub fn allowing(command: &str) -> Option<Vec<String>> {
         let segments = lex::segments(command)?;
         let mut patterns: Vec<String> = Vec::new();
@@ -39,6 +49,8 @@ impl CommandRules {
         (trial.judge(command) == Ruling::Allowed).then_some(patterns)
     }
 
+    /// Deny wins over allow. A line is allowed only if every command in it matches, and it has no input
+    /// redirect, no expansion and no output redirect except to `/dev/null`.
     pub fn judge(&self, command: &str) -> Ruling {
         if command.len() > MAX_COMMAND_BYTES {
             return Ruling::Unlisted;
