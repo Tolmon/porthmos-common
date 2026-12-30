@@ -48,6 +48,7 @@ const SERVICE_LINKS: &str = "/var/service/";
 
 /// Why a command deserves a question before it runs. [`caution`] reports the first one it finds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Caution {
     /// Deletes files, containers, images or volumes, such as `rm -rf`, `shred` or `docker rm`.
     Removes,
