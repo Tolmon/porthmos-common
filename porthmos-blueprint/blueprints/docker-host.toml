@@ -1,8 +1,8 @@
-# Firewall (ufw), Docker, automatic security updates and key-only SSH for a fresh Debian 13 or Ubuntu 26.04 server, reached over SSH as root
+# Firewall (ufw), Docker, automatic security updates, an optional reboot time and key-only SSH for a fresh Debian 13 or Ubuntu 26.04 server, reached over SSH as root
 # or as a user with passwordless sudo. SSH comes last: it refuses unless this login used a key.
 format = 1
 name = "docker-host"
-version = 2
+version = 3
 
 [[steps]]
 id = "ufw"
@@ -179,6 +179,107 @@ want=$(printf '%s\n' '#clear Unattended-Upgrade::Allowed-Origins;' '#clear Unatt
   'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";')
 f=/etc/apt/apt.conf.d/52porthmos-security-updates
 [ "$(cat "$f")" = "$want" ] && rm "$f"'''
+
+[[steps]]
+id = "reboot-window"
+title = "Reboot for pending updates at the time in /etc/porthmos/reboot-window; never without that file"
+root = true
+check = '''
+f=/etc/porthmos/reboot-window
+s=/usr/local/sbin/porthmos-reboot
+u=/etc/systemd/system/porthmos-reboot
+mark='# Porthmos reboot window'
+script=$(cat <<'EOF'
+#!/bin/sh
+# Porthmos reboot window
+# Reboots for a pending update, only while nobody is logged in and no package is being installed.
+[ -e /run/reboot-required ] || exit 0
+list=$(loginctl list-sessions --no-legend) || exit 1
+for id in $(printf '%s\n' "$list" | awk '{print $1}'); do
+  c=$(loginctl show-session "$id" -p Class -p State) || exit 1
+  case $c in
+    *State=closing*) ;;
+    *Class=user*) echo 'Not rebooting: a user is logged in.'; exit 0 ;;
+  esac
+done
+i=$(stat -c %i /var/lib/dpkg/lock-frontend) || exit 1
+if grep -q ":$i " /proc/locks; then echo 'Not rebooting: packages are being installed.'; exit 0; fi
+systemctl reboot
+EOF
+)
+service=$(printf '%s\n' "$mark" '[Unit]' 'Description=Reboot for a pending update when nobody is logged in' \
+  '[Service]' 'Type=oneshot' "ExecStart=$s")
+timer() { printf '%s\n' "$mark" '[Unit]' 'Description=Porthmos reboot window' '[Timer]' "OnCalendar=*-*-* $1:00" \
+  'AccuracySec=1s' '[Install]' 'WantedBy=timers.target'; }
+# Prints HH:MM, or fails: a file only root can change, holding that and nothing else.
+window() {
+  [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L /etc/porthmos ] &&
+    [ -z "$(find /etc/porthmos "$f" -maxdepth 0 \( ! -user root -o -perm /022 \))" ] &&
+    [ "$(wc -c < "$f")" -le 6 ] || return 1
+  t=$(cat "$f")
+  case $t in [01][0-9]:[0-5][0-9] | 2[0-3]:[0-5][0-9]) echo "$t" ;; *) return 1 ;; esac
+}
+if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+  [ ! -e $s ] && [ ! -e $u.service ] && [ ! -e $u.timer ]
+else
+  t=$(window) && [ -x $s ] && [ "$(cat $s)" = "$script" ] && [ "$(cat $u.service)" = "$service" ] &&
+    [ "$(cat $u.timer)" = "$(timer "$t")" ] && systemctl is-enabled -q porthmos-reboot.timer &&
+    systemctl is-active -q porthmos-reboot.timer
+fi'''
+action = '''
+f=/etc/porthmos/reboot-window
+s=/usr/local/sbin/porthmos-reboot
+u=/etc/systemd/system/porthmos-reboot
+mark='# Porthmos reboot window'
+script=$(cat <<'EOF'
+#!/bin/sh
+# Porthmos reboot window
+# Reboots for a pending update, only while nobody is logged in and no package is being installed.
+[ -e /run/reboot-required ] || exit 0
+list=$(loginctl list-sessions --no-legend) || exit 1
+for id in $(printf '%s\n' "$list" | awk '{print $1}'); do
+  c=$(loginctl show-session "$id" -p Class -p State) || exit 1
+  case $c in
+    *State=closing*) ;;
+    *Class=user*) echo 'Not rebooting: a user is logged in.'; exit 0 ;;
+  esac
+done
+i=$(stat -c %i /var/lib/dpkg/lock-frontend) || exit 1
+if grep -q ":$i " /proc/locks; then echo 'Not rebooting: packages are being installed.'; exit 0; fi
+systemctl reboot
+EOF
+)
+service=$(printf '%s\n' "$mark" '[Unit]' 'Description=Reboot for a pending update when nobody is logged in' \
+  '[Service]' 'Type=oneshot' "ExecStart=$s")
+timer() { printf '%s\n' "$mark" '[Unit]' 'Description=Porthmos reboot window' '[Timer]' "OnCalendar=*-*-* $1:00" \
+  'AccuracySec=1s' '[Install]' 'WantedBy=timers.target'; }
+# Prints HH:MM, or fails: a file only root can change, holding that and nothing else.
+window() {
+  [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L /etc/porthmos ] &&
+    [ -z "$(find /etc/porthmos "$f" -maxdepth 0 \( ! -user root -o -perm /022 \))" ] &&
+    [ "$(wc -c < "$f")" -le 6 ] || return 1
+  t=$(cat "$f")
+  case $t in [01][0-9]:[0-5][0-9] | 2[0-3]:[0-5][0-9]) echo "$t" ;; *) return 1 ;; esac
+}
+refuse() { echo "Refusing: $1 The reboot setting was not changed." >&2; exit 1; }
+for p in $s $u.service $u.timer; do
+  [ ! -e $p ] || grep -qxF "$mark" $p || refuse "$p is not Porthmos's."
+done
+if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+  [ ! -e $u.timer ] || systemctl disable --now porthmos-reboot.timer || exit 1
+  rm -f $s $u.service $u.timer && systemctl daemon-reload
+  exit
+fi
+t=$(window) || refuse "$f must be a root-owned file, not writable by others (nor its directory), holding one time as HH:MM."
+mkdir -p /usr/local/sbin &&
+  printf '%s\n' "$script" > $s && chmod 0755 $s &&
+  printf '%s\n' "$service" > $u.service && timer "$t" > $u.timer && chmod 0644 $u.service $u.timer &&
+  systemctl daemon-reload && systemctl enable -q porthmos-reboot.timer && systemctl restart porthmos-reboot.timer'''
+verify = "[ ! -e /etc/porthmos/reboot-window ] || systemctl is-active -q porthmos-reboot.timer"
+reverse = '''
+[ ! -e /etc/systemd/system/porthmos-reboot.timer ] || systemctl disable --now porthmos-reboot.timer || exit 1
+rm -f /usr/local/sbin/porthmos-reboot /etc/systemd/system/porthmos-reboot.service /etc/systemd/system/porthmos-reboot.timer
+systemctl daemon-reload'''
 
 [[steps]]
 id = "ssh-keys-only"
