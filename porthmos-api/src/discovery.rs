@@ -66,6 +66,9 @@ pub struct Report {
     /// systemd's services, loaded or only installed. Left out when they could not be asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub services: Option<Vec<Service>>,
+    /// Whether it can run virtual machines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtualization: Option<Virtualization>,
     /// Some entries did not fit.
     #[serde(default)]
     pub truncated: bool,
@@ -84,6 +87,22 @@ pub struct Host {
     pub kernel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime_seconds: Option<u64>,
+}
+
+/// What running virtual machines needs, as found on the server. A client says from it whether the server can,
+/// and why not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Virtualization {
+    /// The CPU offers hardware virtualization (`vmx` or `svm`). Left out where that cannot be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<bool>,
+    /// The kernel's KVM is loaded.
+    pub kvm: bool,
+    /// KVM's guests can run virtual machines of their own. Left out when that could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested: Option<bool>,
+    /// libvirt's daemon is installed. Whether it runs is among the services.
+    pub libvirt: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -301,6 +320,15 @@ fn check_report(report: &Report) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtualization_is_optional_and_so_are_the_parts_that_may_be_unknown() {
+        assert_eq!(decode_report(br#"{"at":1}"#).unwrap().virtualization, None);
+        let sent = br#"{"at":1,"virtualization":{"kvm":true,"libvirt":false}}"#;
+        let report = decode_report(sent).unwrap();
+        assert_eq!(report.virtualization, Some(Virtualization { kvm: true, ..Virtualization::default() }));
+        assert_eq!(decode_report(&encode_report(&report).unwrap()), Ok(report));
+    }
 
     #[test]
     fn services_and_addresses_are_optional_bounded_and_checked() {
