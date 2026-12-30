@@ -1,6 +1,6 @@
 # porthmos-ops
 
-A permission model: who is asking (`Subject`), what for (`Operation`), and what is allowed (`Policy`, `Grants`). Pure types and functions; consent and approval stay in your app.
+A permission model: who is asking (`Subject`), what for (`Operation`), and what is allowed (`Policy`, `Grants`). Pure types and functions; consent and approval stay in your app. A `DenyReason` converts into a `porthmos_error::Error`.
 
 ## License
 

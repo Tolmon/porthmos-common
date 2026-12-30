@@ -1,6 +1,6 @@
-use porthmos_ops::DenyReason;
+use porthmos_error::Error;
 
-use crate::Error;
+use crate::DenyReason;
 
 /// The caller adds what was refused with [`Error::affects`].
 impl From<DenyReason> for Error {

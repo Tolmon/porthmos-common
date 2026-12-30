@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "audit")]
 mod audit;
-#[cfg(feature = "ops")]
-mod ops;
 #[cfg(feature = "redact")]
 mod redact;
 

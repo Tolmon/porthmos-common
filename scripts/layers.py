@@ -15,11 +15,11 @@ ALLOWED = {
         "porthmos-error", "porthmos-exec", "porthmos-manifest", "porthmos-redact", "porthmos-shell-risk",
     ],
     "porthmos-ca": [],
-    "porthmos-error": ["porthmos-audit", "porthmos-ops", "porthmos-redact"],
+    "porthmos-error": ["porthmos-audit", "porthmos-redact"],
     "porthmos-exec": ["porthmos-error"],
     "porthmos-log": [],
     "porthmos-manifest": ["porthmos-error", "porthmos-ops", "porthmos-redact"],
-    "porthmos-ops": ["porthmos-shell-risk"],
+    "porthmos-ops": ["porthmos-error", "porthmos-shell-risk"],
     "porthmos-redact": [],
     "porthmos-shell-risk": [],
 }

@@ -1,0 +1,40 @@
+# One version and one tag (vX.Y.Z) for the whole repository. Run through .github/workflows/release.yml.
+[workspace]
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false
+
+[[package]]
+name = "porthmos-exec"
+version_group = "repo"
+git_tag_enable = true
+git_tag_name = "v{{ version }}"
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+changelog_include = ["porthmos-audit", "porthmos-error", "porthmos-redact", "porthmos-shell-risk"]
+
+[[package]]
+name = "porthmos-audit"
+version_group = "repo"
+
+[[package]]
+name = "porthmos-error"
+version_group = "repo"
+
+[[package]]
+name = "porthmos-redact"
+version_group = "repo"
+
+[[package]]
+name = "porthmos-shell-risk"
+version_group = "repo"
+
+# not decided for publishing
+[[package]]
+name = "porthmos-ca"
+release = false
+
+# not decided for publishing
+[[package]]
+name = "porthmos-log"
+release = false

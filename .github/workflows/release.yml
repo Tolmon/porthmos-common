@@ -1,0 +1,38 @@
+name: Release
+
+# Manual only: nothing reaches crates.io until someone runs this. It needs the CARGO_REGISTRY_TOKEN
+# secret and "Allow GitHub Actions to create and approve pull requests" in the Actions settings.
+# First publish: release-plz refuses a version that already has a git tag but is not on crates.io,
+# so publish from an untagged version and let `release` create the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: release-pr opens the version and changelog pull request; release publishes and tags
+        type: choice
+        options: [release-pr, release]
+        default: release-pr
+
+permissions: {}
+
+concurrency:
+  group: release
+
+jobs:
+  release-plz:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: release-plz/action@v0.5
+        with:
+          command: ${{ inputs.command }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
