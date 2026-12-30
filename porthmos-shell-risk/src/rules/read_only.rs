@@ -10,6 +10,8 @@ const REPORTS: [&str; 17] = [
 const FILTERS: [&str; 6] = ["head", "tail", "wc", "sort", "uniq", "grep"];
 const CHANGING_WORDS: [&str; 8] = ["add", "del", "delete", "flush", "set", "change", "replace", "append"];
 
+/// Whether every command in the line is a known report such as `df` or `systemctl status`, alone or piped into
+/// a filter. Reading the contents of files or logs does not count. Anything unrecognised is `false`.
 pub fn is_read_only(command: &str) -> bool {
     if command.len() > MAX_COMMAND_BYTES {
         return false;

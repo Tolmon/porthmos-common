@@ -13,6 +13,7 @@
 //! assert_eq!(caution("rm -rf /srv/data"), Some(Caution::Removes));
 //! assert!(is_read_only("df -h"));
 //! ```
+#![warn(missing_docs)]
 
 mod lex;
 mod rules;
@@ -45,16 +46,29 @@ const GUARDED_UNITS: [&str; 13] = [
 ];
 const SERVICE_LINKS: &str = "/var/service/";
 
+/// Why a command deserves a question before it runs. [`caution`] reports the first one it finds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Caution {
+    /// Deletes files, containers, images or volumes, such as `rm -rf`, `shred` or `docker rm`.
     Removes,
+    /// Formats, partitions or writes to a disk device.
     Disk,
+    /// Shuts down, reboots or suspends the machine.
     Power,
+    /// May cut off access: stops a guarded unit, changes firewall rules, takes down a network or removes a user.
     Lockout,
+    /// Acts on many things at once, such as `chmod -R` or `pkill`.
     Wide,
+    /// What runs cannot be told from the line: `eval`, `sh -c`, `ssh`, a variable as the command, unclosed
+    /// quoting or a line that is too long.
     Unreadable,
+    /// Replaces existing content. [`caution`] never returns it; it is for checks of your own, such as a tool
+    /// that writes a file.
     Overwrites,
+    /// Sends data elsewhere. [`caution`] never returns it; it is for checks of your own.
     Sends,
+    /// Opens a way in, such as a tunnel. [`caution`] never returns it; it is for checks of your own.
     Opens,
 }
 
@@ -158,6 +172,7 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The first danger found in `command`. `None` means none was recognised, not that the command is safe.
     pub fn caution(&self, command: &str) -> Option<Caution> {
         if command.len() > MAX_COMMAND_BYTES {
             return Some(Caution::Unreadable);
@@ -168,6 +183,8 @@ impl Config {
         segments.iter().find_map(|found| segment(self, found))
     }
 
+    /// Whether `command` switches to another user with one of the [`elevators`](Self::elevators), also behind
+    /// wrappers such as `env` and, a few levels deep, inside `sh -c`. `false` for lines too long or not understood.
     pub fn elevates(&self, command: &str) -> bool {
         elevated_within(self, command, MAX_NESTED_SHELLS)
     }
