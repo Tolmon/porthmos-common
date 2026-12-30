@@ -14,3 +14,4 @@ porthmos-error.workspace = true
 porthmos-ops.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zeroize = "1.9"

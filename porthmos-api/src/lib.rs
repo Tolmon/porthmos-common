@@ -7,6 +7,7 @@ use std::ops::RangeInclusive;
 pub mod control;
 pub mod discovery;
 pub mod metrics;
+pub mod secret;
 pub mod write;
 
 use porthmos_error::Error;
