@@ -1,0 +1,213 @@
+//! What a Node sees of the server it runs on. Sent only to a Node that advertises `CAPABILITY`, after `hello`,
+//! one question and one answer per connection. A set of its own, so that adding it breaks no match on
+//! `crate::Message`.
+
+use porthmos_error::Error;
+use porthmos_ops::Subject;
+use serde::{Deserialize, Serialize};
+
+use crate::{MAX_MESSAGE_BYTES, code_like, invalid, parse, subject_claim};
+
+/// The capability a Node advertises when it answers `discovery`.
+pub const CAPABILITY: &str = "discovery";
+pub const MAX_DISKS: usize = 64;
+pub const MAX_INTERFACES: usize = 64;
+pub const MAX_LISTENING: usize = 256;
+/// The longest name, path or address in a report.
+pub const MAX_NAME_BYTES: usize = 256;
+/// The longest encoded report, leaving room in a message for its frame.
+pub const MAX_REPORT_BYTES: usize = MAX_MESSAGE_BYTES - 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Message {
+    Discovery {
+        /// As in `Asking`.
+        subject: Subject,
+    },
+    /// The answer to `discovery`.
+    DiscoveryReport {
+        /// The newest reading; left out when the Node has none, as just after a start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<Box<Report>>,
+    },
+}
+
+/// One reading of a server. A figure that could not be read is left out; a part not listed here is not read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    /// When it was read, in milliseconds since the Unix epoch.
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<Host>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<Cpu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<Load>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<Memory>,
+    #[serde(default)]
+    pub disks: Vec<Disk>,
+    #[serde(default)]
+    pub interfaces: Vec<Interface>,
+    /// Sockets waiting for connections.
+    #[serde(default)]
+    pub listening: Vec<Listening>,
+    /// Some entries did not fit.
+    #[serde(default)]
+    pub truncated: bool,
+    /// The parts that could not be read, such as `disks`.
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_seconds: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cpu {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cores: Option<u32>,
+    /// Since the reading before, so the first one has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Load {
+    pub one: f32,
+    pub five: f32,
+    pub fifteen: f32,
+}
+
+/// In bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memory {
+    pub total: u64,
+    pub available: u64,
+    pub swap_total: u64,
+    pub swap_free: u64,
+}
+
+/// In bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disk {
+    pub mount: String,
+    pub device: String,
+    pub total: u64,
+    pub used: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interface {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtu: Option<u32>,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_per_second: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_per_second: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    Tcp,
+    Udp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listening {
+    pub protocol: Protocol,
+    /// Address and port, such as `0.0.0.0:22`.
+    pub local: String,
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
+    let message = parse(bytes)?;
+    check(&message)?;
+    Ok(message)
+}
+
+pub fn encode(message: &Message) -> Result<Vec<u8>, Error> {
+    check(message)?;
+    let bytes = serde_json::to_vec(message).map_err(invalid)?;
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return Err(Error::new("api.message_too_large"));
+    }
+    Ok(bytes)
+}
+
+/// A report on its own, as the part of a Node that reads it hands it over.
+pub fn decode_report(bytes: &[u8]) -> Result<Report, Error> {
+    if bytes.len() > MAX_REPORT_BYTES {
+        return Err(Error::new("api.message_too_large"));
+    }
+    let report = parse(bytes)?;
+    check_report(&report)?;
+    Ok(report)
+}
+
+pub fn encode_report(report: &Report) -> Result<Vec<u8>, Error> {
+    check_report(report)?;
+    let bytes = serde_json::to_vec(report).map_err(invalid)?;
+    if bytes.len() > MAX_REPORT_BYTES {
+        return Err(Error::new("api.message_too_large"));
+    }
+    Ok(bytes)
+}
+
+fn check(message: &Message) -> Result<(), Error> {
+    match message {
+        Message::Discovery { subject } => subject_claim(subject),
+        Message::DiscoveryReport { report } => report.as_deref().map_or(Ok(()), check_report),
+    }
+}
+
+// The names come from the server and are shown by a client.
+fn name(field: &str, value: &str) -> Result<(), Error> {
+    if value.len() > MAX_NAME_BYTES || value.chars().any(char::is_control) {
+        return Err(invalid(format!("{field} is too long or holds a control character")));
+    }
+    Ok(())
+}
+
+fn check_report(report: &Report) -> Result<(), Error> {
+    if report.disks.len() > MAX_DISKS
+        || report.interfaces.len() > MAX_INTERFACES
+        || report.listening.len() > MAX_LISTENING
+        || report.problems.len() > MAX_DISKS
+    {
+        return Err(invalid("too many entries"));
+    }
+    if let Some(host) = &report.host {
+        for value in [&host.hostname, &host.os, &host.kernel].into_iter().flatten() {
+            name("host", value)?;
+        }
+    }
+    for disk in &report.disks {
+        name("mount", &disk.mount)?;
+        name("device", &disk.device)?;
+    }
+    for interface in &report.interfaces {
+        name("interface", &interface.name)?;
+        interface.mac.as_deref().map_or(Ok(()), |mac| name("mac", mac))?;
+    }
+    report.listening.iter().try_for_each(|socket| name("local", &socket.local))?;
+    report.problems.iter().try_for_each(|problem| code_like("problem", problem))
+}

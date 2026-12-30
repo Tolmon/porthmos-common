@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-use porthmos_api::{API_VERSION, API_VERSIONS, Message, control, decode, encode, negotiate};
+use porthmos_api::{API_VERSION, API_VERSIONS, Message, control, decode, discovery, encode, negotiate};
 use serde_json::Value;
 
 fn files(dir: &str) -> Vec<(String, Vec<u8>)> {
@@ -49,6 +49,7 @@ fn each_invalid_message_is_refused_with_its_code() {
         let (code, _) = name.trim_end_matches(".json").rsplit_once('.').unwrap();
         assert_eq!(decode(&bytes).expect_err(&name).code, code, "{name}");
         assert_eq!(control::decode(&bytes).expect_err(&name).code, code, "{name}");
+        assert_eq!(discovery::decode(&bytes).expect_err(&name).code, code, "{name}");
     }
 }
 
@@ -72,6 +73,45 @@ fn every_control_message_reads_and_writes_unchanged() {
         }
     }
     assert_eq!(types, BTreeSet::from(["control", "control_page", "task_page", "tasks"]));
+}
+
+#[test]
+fn every_discovery_message_reads_and_writes_unchanged() {
+    let mut types = BTreeSet::new();
+    for version in API_VERSIONS {
+        for (name, bytes) in files(&format!("node-api/discovery/v{version}")) {
+            let message = discovery::decode(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            let written: Value = serde_json::from_slice(&discovery::encode(&message).unwrap()).unwrap();
+            assert_eq!(written, wire, "{name}");
+            wire["added_later"] = Value::Bool(true);
+            assert_eq!(discovery::decode(&serde_json::to_vec(&wire).unwrap()), Ok(message.clone()), "{name}");
+            types.insert(match message {
+                discovery::Message::Discovery { .. } => "discovery",
+                discovery::Message::DiscoveryReport { .. } => "discovery_report",
+            });
+        }
+    }
+    assert_eq!(types, BTreeSet::from(["discovery", "discovery_report"]));
+}
+
+#[test]
+fn a_report_is_bounded_in_count_text_and_size() {
+    use discovery::{Disk, MAX_DISKS, MAX_NAME_BYTES, Report, decode_report, encode_report};
+    let disk = |mount: String| Disk { mount, device: "d".into(), total: 1, used: 1 };
+    let with = |disks| Report { disks, ..Report::default() };
+    assert!(decode_report(&encode_report(&with(vec![disk("/".into())])).unwrap()).is_ok());
+    for (over, code) in [
+        (with(vec![disk("/".into()); MAX_DISKS + 1]), "api.invalid_message"),
+        (with(vec![disk("a".repeat(MAX_NAME_BYTES + 1))]), "api.invalid_message"),
+        (with(vec![disk("a\nb".into())]), "api.invalid_message"),
+    ] {
+        match encode_report(&over) {
+            Err(error) => assert_eq!(error.code, code),
+            Ok(_) => panic!("{over:?}"),
+        }
+        assert!(decode_report(&serde_json::to_vec(&over).unwrap()).is_err());
+    }
 }
 
 /// A peer from the future: more versions, and fields we have never heard of.
