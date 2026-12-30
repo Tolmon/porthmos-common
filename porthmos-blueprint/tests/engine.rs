@@ -236,6 +236,40 @@ fn the_security_updates_step_writes_checks_and_removes_the_same_file() {
 }
 
 #[test]
+fn the_reboot_window_step_checks_and_writes_the_same_files() {
+    let blueprint = Blueprint::parse(include_str!("../blueprints/docker-host.toml")).unwrap();
+    let step = blueprint.steps().iter().find(|step| step.id == "reboot-window").unwrap();
+    let want = |text: &str, after: &str| text[..text.find(after).unwrap()].to_owned();
+    assert_eq!(want(&step.action, "\nrefuse()"), want(&step.check, "\nif [ ! -e"));
+}
+
+/// The step's own parser of the settings file, run here on files of this user (so without the owner test).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_reboot_window_accepts_one_time_and_nothing_else() {
+    let blueprint = Blueprint::parse(include_str!("../blueprints/docker-host.toml")).unwrap();
+    let step = blueprint.steps().iter().find(|step| step.id == "reboot-window").unwrap();
+    let start = step.check.find("window() {").unwrap();
+    let window = &step.check[start..start + step.check[start..].find("\n}").unwrap() + 2];
+    let window = window.replace("! -user root -o ", "").replace("/etc/porthmos", "\"$d\"");
+    let run = |content: &str| {
+        let script = format!(
+            "d=$(mktemp -d) && f=$d/w && printf %s \"$1\" > $f && chmod 644 $f || exit 9\n{window}\nwindow; e=$?; rm -r $d; exit $e"
+        );
+        std::process::Command::new("sh").args(["-c", &script, "sh", content]).output().unwrap()
+    };
+    for good in ["00:00", "03:30\n", "19:59", "23:59\n"] {
+        let output = run(good);
+        assert!(output.status.success(), "{good:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), good.trim());
+    }
+    for bad in ["", "3:30", "24:00", "12:60", "03:30 ", " 03:30", "03:30\n\n", "03:30\r\n", "03:30-04:30", "now", "+5"]
+    {
+        assert!(!run(bad).status.success(), "{bad:?}");
+    }
+}
+
+#[test]
 fn the_caddy_blueprint_loads_and_its_commands_are_sh() {
     let blueprint = Blueprint::parse(include_str!("../blueprints/caddy.toml")).unwrap();
     #[cfg(unix)]
