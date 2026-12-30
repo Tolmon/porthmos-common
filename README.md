@@ -5,6 +5,7 @@
 | [`porthmos-api`](porthmos-api/README.md) | The messages between a Porthmos Node and its clients, with their own wire version. Not published. |
 | [`porthmos-audit`](porthmos-audit/README.md) | An append-only audit log: one JSON record per line, each chained to the one before with SHA-256. |
 | [`porthmos-blueprint`](porthmos-blueprint/README.md) | Steps that check, change and verify a Debian or Ubuntu server, run through `Exec`. Not published. |
+| [`porthmos-ca`](porthmos-ca/README.md) | Signs short-lived SSH user certificates with an encrypted CA key. Not published. |
 | [`porthmos-error`](porthmos-error/README.md) | One serializable error shape: a stable string code, cause, affected item and suggested fix. |
 | [`porthmos-exec`](porthmos-exec/README.md) | The `Exec` trait runs a command with the privilege it needs. |
 | [`porthmos-log`](porthmos-log/README.md) | The one logging setup for an app's `main`, on `tracing`. Not published. |
