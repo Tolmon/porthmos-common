@@ -137,3 +137,12 @@ fn symbolic_links_are_not_followed() {
         assert_eq!(codes(&errors), ["manifest.path"], "{link:?}");
     }
 }
+
+#[test]
+fn a_project_cannot_be_named_node() {
+    let dir = repo("");
+    let file = dir.path().join("project.toml");
+    let project = fs::read_to_string(&file).unwrap();
+    fs::write(&file, project.replace("\"shop\"", "\"node\"")).unwrap();
+    assert_eq!(codes(&load(dir.path()).unwrap_err()), ["manifest.name"]);
+}

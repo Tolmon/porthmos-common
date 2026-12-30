@@ -121,6 +121,10 @@ fn build(root: &Path, replaced: Option<(&str, &str)>, errors: &mut Errors) -> Op
     if !is_name(&project.name) {
         errors.add("manifest.name", source.at(&["name"]), "not a name: a-z, 0-9 and -, at most 63");
     }
+    // The Node's own secrets are `secret://node/...`, which a project of that name could name.
+    if project.name == "node" {
+        errors.add("manifest.name", source.at(&["name"]), "`node` is reserved for the Node's own secrets");
+    }
     let mut hosts = BTreeSet::new();
     for host in &project.hosts {
         if !is_name(host) || !hosts.insert(host.as_str()) {
