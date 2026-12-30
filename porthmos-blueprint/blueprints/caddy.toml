@@ -1,9 +1,13 @@
 # Caddy from the distribution's packages, with a base configuration that imports /etc/caddy/sites/*.caddy, on a Debian 13
 # or Ubuntu 26.04 server reached over SSH as root or as a user with passwordless sudo. It opens ports 80 and 443 in
 # ufw where ufw is installed; it never installs or turns on a firewall (the docker-host blueprint does).
+#
+# Caddy's admin API, which can rewrite its whole configuration, listens on a Unix socket that only Caddy, root and
+# the porthmos-caddy group (the Node's proxy module) can open, not on localhost:2019. The Node writes its routes
+# to /var/lib/porthmos-caddy/routes.caddy, which the Caddyfile imports.
 format = 1
 name = "caddy"
-version = 1
+version = 2
 
 [[steps]]
 id = "caddy"
@@ -18,51 +22,98 @@ verify = "caddy version >/dev/null"
 reverse = "apt-get remove -y caddy"
 
 [[steps]]
+id = "caddy-admin"
+title = "Make the porthmos-caddy group and folders for Caddy's admin socket and the Node's routes"
+root = true
+check = '''
+id -nG caddy 2>/dev/null | tr ' ' '\n' | grep -qx porthmos-caddy &&
+  [ "$(cat /etc/tmpfiles.d/porthmos-caddy.conf 2>/dev/null)" = "$(printf '%s\n' 'd /run/porthmos-caddy 2750 caddy porthmos-caddy' 'd /var/lib/porthmos-caddy 2770 root porthmos-caddy')" ] &&
+  [ "$(cat /etc/systemd/system/caddy.service.d/porthmos.conf 2>/dev/null)" = "$(printf '%s\n' '[Service]' 'UMask=0007')" ] &&
+  [ -d /run/porthmos-caddy ] && [ -f /var/lib/porthmos-caddy/routes.caddy ]'''
+# UMask=0007 lets the group write to the socket: Caddy 2.6 cannot be told a socket's mode. Caddy sets the modes
+# of its certificates and keys itself, and a umask only takes bits away from them.
+action = '''
+getent group porthmos-caddy >/dev/null || groupadd --system porthmos-caddy || exit 1
+usermod -aG porthmos-caddy caddy &&
+  printf '%s\n' 'd /run/porthmos-caddy 2750 caddy porthmos-caddy' 'd /var/lib/porthmos-caddy 2770 root porthmos-caddy' > /etc/tmpfiles.d/porthmos-caddy.conf &&
+  systemd-tmpfiles --create /etc/tmpfiles.d/porthmos-caddy.conf &&
+  install -d -m 0755 /etc/systemd/system/caddy.service.d &&
+  printf '%s\n' '[Service]' 'UMask=0007' > /etc/systemd/system/caddy.service.d/porthmos.conf &&
+  systemctl daemon-reload || exit 1
+f=/var/lib/porthmos-caddy/routes.caddy
+# Never through a link: the group can write in this folder, and this runs as root.
+[ -L "$f" ] && rm "$f"
+[ -e "$f" ] || (set -C; umask 027; echo '# Written by the Porthmos Node.' > "$f")'''
+verify = "[ -f /var/lib/porthmos-caddy/routes.caddy ]"
+# The group stays: the Node's package declares it too.
+reverse = '''
+rm -f /etc/tmpfiles.d/porthmos-caddy.conf /etc/systemd/system/caddy.service.d/porthmos.conf
+rmdir /etc/systemd/system/caddy.service.d 2>/dev/null
+gpasswd -d caddy porthmos-caddy >/dev/null 2>&1
+rm -rf /run/porthmos-caddy /var/lib/porthmos-caddy
+systemctl daemon-reload && { ! systemctl is-active -q caddy || systemctl restart caddy; }'''
+
+[[steps]]
 id = "caddy-config"
-title = "Write the base Caddyfile: answer 404 on port 80 and load sites from /etc/caddy/sites"
+title = "Write the base Caddyfile: admin on a Unix socket, 404 on port 80, the Node's routes and /etc/caddy/sites"
 root = true
 check = '''
 want=$(printf '%s\n' '# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.' \
-  '{' '	servers {' '		protocols h1 h2' '	}' '}' \
+  '{' '	admin unix//run/porthmos-caddy/admin.sock' '	servers {' '		protocols h1 h2' '	}' '}' \
   ':80 {' '	respond 404' '}' \
+  'import /var/lib/porthmos-caddy/routes.caddy' \
   'import /etc/caddy/sites/*.caddy')
 f=/etc/caddy/Caddyfile
 [ -d /etc/caddy/sites ] && [ "$(cat "$f" 2>/dev/null)" = "$want" ]'''
 action = '''
 want=$(printf '%s\n' '# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.' \
+  '{' '	admin unix//run/porthmos-caddy/admin.sock' '	servers {' '		protocols h1 h2' '	}' '}' \
+  ':80 {' '	respond 404' '}' \
+  'import /var/lib/porthmos-caddy/routes.caddy' \
+  'import /etc/caddy/sites/*.caddy')
+f=/etc/caddy/Caddyfile
+# What version 1 of this blueprint wrote.
+old=$(printf '%s\n' '# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.' \
   '{' '	servers {' '		protocols h1 h2' '	}' '}' \
   ':80 {' '	respond 404' '}' \
   'import /etc/caddy/sites/*.caddy')
-f=/etc/caddy/Caddyfile
-orig=$(dpkg-query -W -f='${Conffiles}\n' caddy 2>/dev/null | awk -v f="$f" '$1 == f {print $2}')
-if [ "$(cat "$f" 2>/dev/null)" != "$want" ]; then
-  if [ -z "$orig" ] || [ "$(md5sum < "$f")" != "$orig  -" ]; then echo "Refusing: $f is not the packaged one. Caddy was not reconfigured." >&2; exit 1; fi
-  cp -p "$f" "$f.porthmos-orig" || exit 1
+rm -f "$f.porthmos-prev"
+cur=$(cat "$f" 2>/dev/null)
+if [ "$cur" != "$want" ]; then
+  if [ "$cur" != "$old" ]; then
+    orig=$(dpkg-query -W -f='${Conffiles}\n' caddy 2>/dev/null | awk -v f="$f" '$1 == f {print $2}')
+    if [ -z "$orig" ] || [ "$(md5sum < "$f")" != "$orig  -" ]; then echo "Refusing: $f is not the packaged one. Caddy was not reconfigured." >&2; exit 1; fi
+    cp -p "$f" "$f.porthmos-orig" || exit 1
+  fi
+  cp -p "$f" "$f.porthmos-prev" || exit 1
 fi
+# A restart, not a reload: a reload would look for the running Caddy's admin API at the new address.
 install -d -m 0755 /etc/caddy/sites && printf '%s\n' "$want" > "$f" && chmod 0644 "$f" &&
   caddy validate --config "$f" --adapter caddyfile >/dev/null &&
-  { ! systemctl is-active -q caddy || systemctl reload caddy; } && exit 0
-[ ! -e "$f.porthmos-orig" ] || mv "$f.porthmos-orig" "$f"
+  { ! systemctl is-active -q caddy || systemctl restart caddy; } && { rm -f "$f.porthmos-prev"; exit 0; }
+[ ! -e "$f.porthmos-prev" ] || { mv "$f.porthmos-prev" "$f"; ! systemctl is-enabled -q caddy || systemctl restart caddy; }
 exit 1'''
 verify = "caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null"
 # Site files stay.
 reverse = '''
 want=$(printf '%s\n' '# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.' \
-  '{' '	servers {' '		protocols h1 h2' '	}' '}' \
+  '{' '	admin unix//run/porthmos-caddy/admin.sock' '	servers {' '		protocols h1 h2' '	}' '}' \
   ':80 {' '	respond 404' '}' \
+  'import /var/lib/porthmos-caddy/routes.caddy' \
   'import /etc/caddy/sites/*.caddy')
 f=/etc/caddy/Caddyfile
 [ "$(cat "$f")" = "$want" ] && mv "$f.porthmos-orig" "$f" || exit 1
 rmdir /etc/caddy/sites 2>/dev/null
-! systemctl is-active -q caddy || systemctl reload caddy'''
+! systemctl is-active -q caddy || systemctl restart caddy'''
 
 [[steps]]
 id = "caddy-service"
 title = "Start Caddy, now and at boot"
 root = true
-check = "systemctl is-active -q caddy && systemctl is-enabled -q caddy"
-action = "systemctl enable --now caddy"
-verify = "systemctl is-active -q caddy"
+check = "systemctl is-active -q caddy && systemctl is-enabled -q caddy && [ -S /run/porthmos-caddy/admin.sock ]"
+# Restarted even if it runs: a new group and umask apply only to a new process.
+action = "systemctl enable caddy && systemctl restart caddy"
+verify = "systemctl is-active -q caddy && [ -S /run/porthmos-caddy/admin.sock ]"
 reverse = false
 
 [[steps]]

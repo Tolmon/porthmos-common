@@ -284,4 +284,28 @@ fn the_caddy_blueprint_loads_and_its_commands_are_sh() {
     let want = |text: &str| text[..text.find("\nf=/etc/caddy/Caddyfile").unwrap()].to_owned();
     assert_eq!(want(&step.action), want(&step.check));
     assert_eq!(want(step.reverse.as_deref().unwrap()), want(&step.check));
+    // An installed server has version 1's file, which the action has to know to replace it.
+    #[cfg(unix)]
+    {
+        let from = step.action.find("old=$(").unwrap() + "old=$(".len();
+        let script = &step.action[from..from + step.action[from..].find(")\nrm -f").unwrap()];
+        let out = std::process::Command::new("sh").args(["-c", script]).output().unwrap().stdout;
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.\n\
+             {\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n:80 {\n\trespond 404\n}\nimport /etc/caddy/sites/*.caddy\n"
+        );
+    }
+    // An installed server has version 1's file, which the action has to know to replace it.
+    #[cfg(unix)]
+    {
+        let from = step.action.find("old=$(").unwrap() + "old=$(".len();
+        let script = &step.action[from..from + step.action[from..].find(")\nrm -f").unwrap()];
+        let out = std::process::Command::new("sh").args(["-c", script]).output().unwrap().stdout;
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "# Written by the Porthmos caddy blueprint. Add sites as files in /etc/caddy/sites/.\n\
+             {\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n:80 {\n\trespond 404\n}\nimport /etc/caddy/sites/*.caddy\n"
+        );
+    }
 }
