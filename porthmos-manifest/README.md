@@ -17,7 +17,7 @@ overlays, includes or variables. Files are UTF-8 TOML with `\n` line endings, at
 links are refused.
 
 Names (project, host, environment, app, blueprint, file, secret) are `a-z`, `0-9` and `-`, at most 63
-characters. Unknown keys are errors.
+characters. Unknown keys are errors. No project may be named `node`: `secret://node/...` holds the Node's own secrets.
 
 ## `project.toml`
 
