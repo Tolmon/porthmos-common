@@ -86,7 +86,9 @@ impl Lexer {
     }
 
     fn redirect(&mut self, target: Target) {
-        if self.word.as_ref().is_some_and(|word| word.text.chars().all(|character| character.is_ascii_digit())) {
+        // A quoted number before `>` is an argument, not a descriptor.
+        let descriptor = |word: &Word| !word.quoted && word.text.chars().all(|character| character.is_ascii_digit());
+        if self.word.as_ref().is_some_and(descriptor) {
             self.word = None;
         }
         self.end_word();
