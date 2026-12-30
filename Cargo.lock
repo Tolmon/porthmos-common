@@ -89,6 +89,7 @@ dependencies = [
  "blowfish",
  "pbkdf2",
  "sha2 0.11.3",
+ "zeroize",
 ]
 
 [[package]]
@@ -290,6 +291,7 @@ dependencies = [
  "fiat-crypto",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -364,6 +366,7 @@ dependencies = [
  "ed25519",
  "sha2 0.11.3",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -752,6 +755,9 @@ dependencies = [
 name = "porthmos-ca"
 version = "0.9.1"
 dependencies = [
+ "bcrypt-pbkdf",
+ "blowfish",
+ "ed25519-dalek",
  "ssh-key",
  "tempfile",
  "zeroize",

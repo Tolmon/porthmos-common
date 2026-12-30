@@ -14,6 +14,11 @@ categories = ["authentication", "cryptography"]
 [dependencies]
 ssh-key = { version = "0.7.1", default-features = false, features = ["ed25519", "encryption", "getrandom", "std"] }
 zeroize = "1.9"
+# Not called: `ssh-key` leaves their wiping off. These features make them erase the temporary
+# signing keys made from the CA seed and the passphrase-derived state. Versions follow `ssh-key`.
+bcrypt-pbkdf = { version = "0.11", default-features = false, features = ["zeroize"] }
+blowfish = { version = "0.10", default-features = false, features = ["zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 
 [dev-dependencies]
 tempfile.workspace = true

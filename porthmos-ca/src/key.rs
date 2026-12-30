@@ -39,24 +39,33 @@ impl CaKey {
         if passphrase.is_empty() {
             return Err(CaError::EmptyPassphrase);
         }
+        // Absolute, so a later change of working directory cannot move the key or its counter.
+        let path = std::path::absolute(path)?;
         // Panics if the system has no randomness: there is nothing safe to do instead.
         let mut rng = UnwrapErr(SysRng);
         let mut key = PrivateKey::random(&mut rng, Algorithm::Ed25519)?;
         key.set_comment("porthmos-ca");
         let text = key.encrypt(&mut rng, passphrase)?.to_openssh(LineEnding::LF)?;
-        write_new(path, text.as_bytes())?;
-        if let Err(error) = write_new(&serial_path(path), b"0\n") {
+        write_new(&path, text.as_bytes())?;
+        let serial = serial_path(&path);
+        if let Err(error) = write_new(&serial, b"0\n") {
             // Ours: `write_new` above made it.
-            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(&path);
             return Err(error.into());
         }
-        Ok(Self { key, path: path.to_owned() })
+        if let Err(error) = sync_parent(&path) {
+            let _ = fs::remove_file(&serial);
+            let _ = fs::remove_file(&path);
+            return Err(error.into());
+        }
+        Ok(Self { key, path })
     }
 
     /// Unlocks the key at `path`. Refuses an unencrypted or non-Ed25519 key, and on Unix a
     /// file that group or others can access. The caller wipes `passphrase`.
     pub fn open(path: &Path, passphrase: &str) -> Result<Self, CaError> {
-        let file = File::open(path)?;
+        let path = std::path::absolute(path)?;
+        let file = File::open(&path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -70,7 +79,7 @@ impl CaKey {
         if !locked.is_encrypted() || locked.algorithm() != Algorithm::Ed25519 {
             return Err(CaError::UnsafeKey);
         }
-        Ok(Self { key: locked.decrypt(passphrase)?, path: path.to_owned() })
+        Ok(Self { key: locked.decrypt(passphrase)?, path })
     }
 
     /// The line a server puts in its `TrustedUserCAKeys` file.
@@ -136,10 +145,7 @@ impl CaKey {
         let _ = fs::remove_file(&temporary);
         write_new(&temporary, format!("{next}\n").as_bytes())?;
         fs::rename(&temporary, &path)?;
-        #[cfg(unix)]
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            File::open(parent)?.sync_all()?;
-        }
+        sync_parent(&path)?;
         Ok(next)
     }
 }
@@ -152,6 +158,18 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
 
 fn serial_path(key: &Path) -> PathBuf {
     suffixed(key, ".serial")
+}
+
+/// Syncs the directory holding `path`, so a new or renamed file survives a power cut. `path` is
+/// absolute, so its parent is never empty. Windows cannot open a directory this way.
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 /// Creates a file only its owner can read, refusing to replace one, and syncs it.

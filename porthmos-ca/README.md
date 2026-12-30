@@ -33,6 +33,8 @@ let issued = ca.sign(&Request {
 ## What it does not do
 
 - **Revocation.** A certificate works until it expires, and a session already open stays open.
+- **Guard the serial counter.** Restoring an older `<key>.serial`, or copying the CA to another
+  machine, repeats serials.
 - **Set up servers.** A server needs `TrustedUserCAKeys` and an `AuthorizedPrincipalsFile`, and
   must keep an ordinary recovery key in `authorized_keys`, stored offline.
 

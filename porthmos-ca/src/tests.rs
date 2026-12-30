@@ -140,3 +140,27 @@ fn refuses_a_key_file_that_is_open_or_unencrypted() {
     fs::write(&path, plain.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
     assert!(matches!(CaKey::open(&path, "correct horse"), Err(CaError::UnsafeKey)));
 }
+
+#[test]
+fn a_relative_path_keeps_working_after_the_working_directory_changes() {
+    // Process-wide, but every other test here uses absolute paths.
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let before = std::env::current_dir().unwrap();
+    let device = device_key();
+    let enter = |dir: &TempDir| std::env::set_current_dir(dir.path()).unwrap();
+
+    enter(&first);
+    let created = CaKey::create("ca".as_ref(), "correct horse").unwrap();
+    let opened = CaKey::open("ca".as_ref(), "correct horse").unwrap();
+    enter(&second);
+    let serials = [created, opened].map(|ca| ca.sign(&request(&device)).map(|issued| issued.serial));
+    std::env::set_current_dir(before).unwrap();
+
+    assert!(matches!(serials, [Ok(1), Ok(2)]), "{serials:?}");
+}
+
+/// Fails to compile if the `zeroize` feature in Cargo.toml is lost.
+const _: fn() = || {
+    fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    wiped_on_drop::<ed25519_dalek::SigningKey>();
+};
