@@ -25,6 +25,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Certificates against a real sshd
+        run: cargo test -p porthmos-ca --test sshd -- --ignored
       - name: Dependency boundaries
         run: python3 scripts/layers.py
 
