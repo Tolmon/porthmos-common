@@ -60,6 +60,9 @@ pub enum ItemKind {
     Server,
     /// Something that should exist.
     Desired,
+    /// Something the Node tries on a schedule (see `crate::checks`). Written through `crate::write`; a
+    /// `control_page` leaves them out. A Node from before this kind cannot read it.
+    Check,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,7 +17,7 @@ pub const CAPABILITY: &str = "write";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Message {
-    /// Records `body` as the server entry or desired state `name`.
+    /// Records `body` as the server entry, desired state or check `name`.
     SetItem {
         /// As in `Asking`.
         subject: Subject,
