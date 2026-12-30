@@ -8,7 +8,7 @@ This is a heuristic for approval prompts, **not a security boundary**: someone w
 
 - `caution` names the danger in a line: removal, disk writes, power, lockout, wide changes, or a line whose effect cannot be read.
 - `elevates` spots `sudo`, `doas`, `pkexec`, `su` and `runuser`.
-- `is_read_only` recognises plain reports such as `df -h`.
+- `is_read_only` recognises plain reports such as `df -h`, with an allow list of options for each program.
 - `CommandRules` matches allow and deny patterns, deny first.
 - `Config` changes which services count as your way in (ssh, firewall, network) and which commands switch user.
 
