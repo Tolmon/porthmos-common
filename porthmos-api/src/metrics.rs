@@ -19,6 +19,7 @@ pub const MAX_SAMPLES: usize = 512;
 pub const MAX_SAMPLE_DISKS: usize = 16;
 pub const MAX_SAMPLE_INTERFACES: usize = 16;
 pub const MAX_SAMPLE_CONTAINERS: usize = 64;
+pub const MAX_SAMPLE_SERIES: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -64,7 +65,28 @@ pub struct Sample {
     /// Left out when Docker could not be asked; empty when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub containers: Option<Vec<ContainerState>>,
+    /// What the server's own Prometheus endpoints said, as far as the owner asked for it: the last reading of
+    /// the stretch, never averaged, as a counter must not be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<Series>,
     /// Some entries did not fit.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Series {
+    /// Where it was read, such as `127.0.0.1:9100/metrics`.
+    pub endpoint: String,
+    /// The metric's name with its labels, as the endpoint wrote them: `up{job="node"}`.
+    pub name: String,
+    pub value: f64,
+}
+
+/// One reading of the endpoints, as the part of a Node that reads them hands it over.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Scrape {
+    pub series: Vec<Series>,
     #[serde(default)]
     pub truncated: bool,
 }
@@ -106,6 +128,44 @@ pub fn encode(message: &Message) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
+pub fn decode_scrape(bytes: &[u8]) -> Result<Scrape, Error> {
+    let scrape: Scrape = parse(bytes)?;
+    check_series(&scrape.series)?;
+    Ok(scrape)
+}
+
+pub fn encode_scrape(scrape: &Scrape) -> Result<Vec<u8>, Error> {
+    check_series(&scrape.series)?;
+    let bytes = serde_json::to_vec(scrape).map_err(invalid)?;
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return Err(Error::new("api.message_too_large"));
+    }
+    Ok(bytes)
+}
+
+fn check_series(series: &[Series]) -> Result<(), Error> {
+    if series.len() > MAX_SAMPLE_SERIES {
+        return Err(invalid("too many series"));
+    }
+    for one in series {
+        // JSON has no other numbers.
+        if !one.value.is_finite() {
+            return Err(invalid("a value is not a number"));
+        }
+        check_name(&one.endpoint)?;
+        check_name(&one.name)?;
+    }
+    Ok(())
+}
+
+// The names come from the server and are shown by a client.
+fn check_name(name: &str) -> Result<(), Error> {
+    if name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
+        return Err(invalid("a name is too long or holds a control character"));
+    }
+    Ok(())
+}
+
 fn check(message: &Message) -> Result<(), Error> {
     match message {
         Message::Metrics { subject, from, to, step } => {
@@ -142,11 +202,6 @@ fn check_sample(sample: &Sample) -> Result<(), Error> {
     let disks = sample.disks.iter().flat_map(|disk| [&disk.mount, &disk.device]);
     let interfaces = sample.interfaces.iter().map(|interface| &interface.name);
     let containers = containers.iter().flat_map(|container| [&container.name, &container.state]);
-    // The names come from the server and are shown by a client.
-    for name in disks.chain(interfaces).chain(containers) {
-        if name.len() > MAX_NAME_BYTES || name.chars().any(char::is_control) {
-            return Err(invalid("a name is too long or holds a control character"));
-        }
-    }
-    Ok(())
+    disks.chain(interfaces).chain(containers).try_for_each(|name| check_name(name))?;
+    check_series(&sample.series)
 }

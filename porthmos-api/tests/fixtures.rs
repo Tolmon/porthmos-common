@@ -121,6 +121,24 @@ fn every_metrics_message_reads_and_writes_unchanged() {
 }
 
 #[test]
+fn a_scrape_is_bounded_in_count_text_and_numbers() {
+    use metrics::{MAX_SAMPLE_SERIES, Scrape, Series, decode_scrape, encode_scrape};
+    let series = |name: &str, value| Series { endpoint: "127.0.0.1:9100/metrics".into(), name: name.into(), value };
+    let with = |series| Scrape { series, truncated: false };
+    let fine = with(vec![series("up{job=\"a\"}", 1.0)]);
+    assert_eq!(decode_scrape(&encode_scrape(&fine).unwrap()), Ok(fine));
+    for over in [
+        vec![series("up", 1.0); MAX_SAMPLE_SERIES + 1],
+        vec![series("up", f64::NAN)],
+        vec![series("up", f64::INFINITY)],
+        vec![series("a\nb", 1.0)],
+        vec![series(&"a".repeat(discovery::MAX_NAME_BYTES + 1), 1.0)],
+    ] {
+        assert!(encode_scrape(&with(over.clone())).is_err(), "{over:?}");
+    }
+}
+
+#[test]
 fn a_page_is_bounded_and_rises_up_to_its_cursor() {
     use discovery::MAX_NAME_BYTES;
     use metrics::{ContainerState, MAX_SAMPLE_CONTAINERS, MAX_SAMPLES, Message, Sample, decode, encode};
