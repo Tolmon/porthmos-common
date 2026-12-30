@@ -6,7 +6,6 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-publish = false
 readme = "README.md"
 keywords = ["error", "error-codes", "serde"]
 categories = ["rust-patterns"]
@@ -14,18 +13,15 @@ categories = ["rust-patterns"]
 [features]
 # Converts porthmos-audit errors to this shape.
 audit = ["dep:porthmos-audit"]
-# Converts porthmos-ops denial reasons to this shape.
-ops = ["dep:porthmos-ops"]
 # Converts porthmos-redact errors to this shape.
 redact = ["dep:porthmos-redact"]
 
 [dependencies]
 porthmos-audit = { workspace = true, optional = true }
-porthmos-ops = { workspace = true, optional = true }
 porthmos-redact = { workspace = true, optional = true }
 serde.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-porthmos-error = { path = ".", features = ["audit", "ops", "redact"] }
+porthmos-error = { path = ".", features = ["audit", "redact"] }
 serde_json.workspace = true

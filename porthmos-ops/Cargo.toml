@@ -12,6 +12,7 @@ keywords = ["permissions", "policy", "authorization"]
 categories = ["authentication"]
 
 [dependencies]
+porthmos-error.workspace = true
 porthmos-shell-risk.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,6 +1,7 @@
 //! The operation and permission model: who is asking (`Subject`), what for (`Operation`), and what is
 //! allowed (`Policy`, `Grants`). Pure types and functions; tools, consent and approval stay in the apps.
 
+mod error;
 mod grants;
 mod operation;
 mod policy;
