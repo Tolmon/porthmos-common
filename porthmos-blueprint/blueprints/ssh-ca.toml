@@ -1,0 +1,152 @@
+# Makes sshd accept SSH certificates from your own CA, next to ordinary keys, on Debian 13 and Ubuntu 26.04.
+# The public keys and principals are read from /etc/porthmos/ssh-ca on the server; see the README.
+format = 1
+name = "ssh-ca"
+version = 1
+
+[[steps]]
+id = "ssh-ca-trust"
+title = "Trust the CA in /etc/porthmos/ssh-ca for certificate logins; needs an offline recovery key for root"
+root = true
+check = '''
+i=/etc/porthmos/ssh-ca
+d=/etc/ssh/porthmos
+f=/etc/ssh/sshd_config.d/50-porthmos-ca.conf
+mark='# Porthmos certificate authority'
+conf=$(printf '%s\n' "$mark" "TrustedUserCAKeys $d/ca.pub" "AuthorizedPrincipalsFile $d/principals/%u")
+set -f
+# The recovery key, with no options in front of it, is still one of root's keys.
+recovery() {
+  awk 'NR == FNR { t = $1; b = $2; next } $1 == t && $2 == b { found = 1 } END { exit !found }' \
+    "$i/recovery.pub" /root/.ssh/authorized_keys
+}
+# sshd, as it reads the files now, uses them for this account.
+trusts() {
+  c=$(/usr/sbin/sshd -T -C "user=$1") &&
+    echo "$c" | grep -qxF "trustedusercakeys $d/ca.pub" &&
+    echo "$c" | grep -qxF "authorizedprincipalsfile $d/principals/%u"
+}
+[ -f "$f" ] && [ "$(cat "$f")" = "$conf" ] && cmp -s "$i/ca.pub" "$d/ca.pub" &&
+  diff -rq "$i/principals" "$d/principals" >/dev/null 2>&1 && recovery &&
+  [ -z "$(find "$d" "$f" \( ! -user root -o -perm /022 \))" ] || exit 1
+for a in root $(ls -A "$d/principals"); do trusts "$a" || exit 1; done'''
+action = '''
+i=/etc/porthmos/ssh-ca
+d=/etc/ssh/porthmos
+f=/etc/ssh/sshd_config.d/50-porthmos-ca.conf
+mark='# Porthmos certificate authority'
+conf=$(printf '%s\n' "$mark" "TrustedUserCAKeys $d/ca.pub" "AuthorizedPrincipalsFile $d/principals/%u")
+set -f
+# The recovery key, with no options in front of it, is still one of root's keys.
+recovery() {
+  awk 'NR == FNR { t = $1; b = $2; next } $1 == t && $2 == b { found = 1 } END { exit !found }' \
+    "$i/recovery.pub" /root/.ssh/authorized_keys
+}
+# sshd, as it reads the files now, uses them for this account.
+trusts() {
+  c=$(/usr/sbin/sshd -T -C "user=$1") &&
+    echo "$c" | grep -qxF "trustedusercakeys $d/ca.pub" &&
+    echo "$c" | grep -qxF "authorizedprincipalsfile $d/principals/%u"
+}
+refuse() { echo "Refusing: $1 SSH was not changed." >&2; exit 1; }
+# Only root can have written it.
+safe() { [ -e "$1" ] && [ ! -L "$1" ] && [ -z "$(find "$1" -maxdepth 0 \( ! -user root -o -perm /022 \))" ]; }
+# Plain public keys, one a line.
+keys() {
+  k='^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]+=*( [ -~]*)?$'
+  [ -s "$1" ] && ! grep -qvE "$k" "$1" && [ "$(ssh-keygen -lf "$1" | wc -l)" -eq "$(grep -c '' "$1")" ]
+}
+for p in /etc/porthmos "$i" "$i/ca.pub" "$i/recovery.pub" "$i/principals"; do
+  safe "$p" || refuse "$p is missing, a link, not owned by root or writable by others."
+done
+keys "$i/ca.pub" || refuse "$i/ca.pub is not a list of public keys."
+keys "$i/recovery.pub" && [ "$(grep -c '' "$i/recovery.pub")" -eq 1 ] || refuse "$i/recovery.pub is not one public key."
+b=$(awk '{print $2}' "$i/recovery.pub")
+! awk '{print $2}' "$i/ca.pub" | grep -qxF "$b" || refuse "the recovery key must not be a CA key."
+accounts=$(ls -A "$i/principals")
+[ -n "$accounts" ] || refuse "$i/principals lists no account."
+for a in $accounts; do
+  echo "$a" | grep -qxE '[a-z_][a-z0-9_-]*' && getent passwd "$a" >/dev/null || refuse "$a is not an account."
+  p=$i/principals/$a
+  safe "$p" && [ -f "$p" ] && [ -s "$p" ] && ! grep -qvxE 'porthmos-role:[a-z0-9_-]{1,32}' "$p" ||
+    refuse "$p must be root's and hold only porthmos-role:NAME lines."
+done
+command -v ssh-keyscan >/dev/null || refuse "ssh-keyscan is not installed."
+/usr/sbin/sshd -t || refuse "the sshd configuration is already invalid."
+[ ! -e "$f" ] || [ "$(head -n 1 "$f")" = "$mark" ] || refuse "$f is not from Porthmos."
+# shortcut: options on sshd's command line are not seen; read the unit if a distribution starts using them.
+o=$(grep -RlisE '^[[:space:]]*"?(trustedusercakeys|authorizedprincipals(file|command))"?[[:space:]=]' \
+  /etc/ssh/sshd_config /etc/ssh/sshd_config.d | grep -vxF "$f")
+[ -z "$o" ] || refuse "certificate settings already exist in: $o."
+! grep -RhisE '^[[:space:]]*include[[:space:]=]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d |
+  grep -qvE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf[[:space:]]*$' ||
+  refuse "sshd includes files from elsewhere, which are not checked."
+if [ ! -e "$f" ]; then
+  for a in root $accounts; do
+    c=$(/usr/sbin/sshd -T -C "user=$a") || refuse "cannot read the sshd configuration."
+    ! echo "$c" | grep -E '^(trustedusercakeys|authorizedprincipals(file|command)) ' | grep -qv ' none$' ||
+      refuse "certificate settings are already in effect."
+  done
+fi
+# The recovery key has to work: certificates can expire, and the CA key can be lost.
+c=$(/usr/sbin/sshd -T -C user=root) || refuse "cannot read the sshd configuration."
+echo "$c" | grep -qx "pubkeyauthentication yes" || refuse "key login is turned off."
+echo "$c" | grep -qxE "permitrootlogin (yes|prohibit-password|without-password)" || refuse "root cannot log in with a key."
+echo "$c" | grep -qx "authenticationmethods any" || refuse "AuthenticationMethods is set."
+! echo "$c" | grep -qE '^(allow|deny)(users|groups) ' || refuse "AllowUsers, DenyUsers or a group rule is set."
+echo "$c" | grep -qE '^authorizedkeysfile (.* )?\.ssh/authorized_keys( |$)' || refuse "root's authorized_keys is not read."
+for p in /root /root/.ssh /root/.ssh/authorized_keys; do
+  safe "$p" || refuse "$p is missing, a link, not owned by root or writable by others."
+done
+recovery || refuse "the recovery key is not a plain line of /root/.ssh/authorized_keys."
+
+reload() {
+  if systemctl is-active -q ssh; then systemctl reload ssh
+  else systemctl is-active -q ssh.socket || systemctl restart ssh
+  fi
+}
+# sshd still answers, on any address it listens on.
+answers() {
+  for try in 1 2 3 4 5; do
+    sleep 2
+    for l in $(/usr/sbin/sshd -T | awk '$1 == "listenaddress" {print $2}'); do
+      h=$(echo "${l%:*}" | tr -d '[]')
+      case $h in 0.0.0.0) h=127.0.0.1 ;; ::) h=::1 ;; esac
+      [ -z "$(ssh-keyscan -T 5 -p "${l##*:}" "$h" 2>/dev/null)" ] || return 0
+    done
+  done
+  return 1
+}
+answers || refuse "cannot reach sshd from the server itself, so a reload could not be tested."
+old=$(mktemp -d) || refuse "cannot make a backup directory."
+[ ! -e "$f" ] || cp -p "$f" "$old/conf" || refuse "cannot back up $f."
+[ ! -e "$d" ] || cp -a "$d" "$old/d" || refuse "cannot back up $d."
+done=
+finish() {
+  if [ -z "$done" ]; then
+    rm -rf "$d" "$f" "$f.new"
+    [ ! -e "$old/d" ] || cp -a "$old/d" "$d"
+    [ ! -e "$old/conf" ] || cp -p "$old/conf" "$f"
+    reload
+    echo "The change was rolled back." >&2
+  fi
+  rm -rf "$old"
+}
+# A dropped connection must not leave the change half made.
+trap '' HUP PIPE
+trap finish EXIT
+trap 'exit 1' INT TERM
+fail() { echo "Failed: $1" >&2; exit 1; }
+rm -rf "$d" && install -d -m 755 "$d" "$d/principals" && install -m 644 "$i/ca.pub" "$d/ca.pub" || fail "cannot write $d."
+for a in $accounts; do install -m 644 "$i/principals/$a" "$d/principals/$a" || fail "cannot write $d."; done
+printf '%s\n' "$conf" > "$f.new" && chmod 644 "$f.new" && mv "$f.new" "$f" || fail "cannot write $f."
+/usr/sbin/sshd -t || fail "sshd rejects the new configuration."
+for a in root $accounts; do trusts "$a" || fail "sshd does not use the new settings for $a."; done
+reload || fail "sshd did not reload."
+answers || fail "sshd no longer answers."
+done=1'''
+verify = "/usr/sbin/sshd -t && { systemctl is-active -q ssh || systemctl is-active -q ssh.socket; }"
+reverse = '''
+f=/etc/ssh/sshd_config.d/50-porthmos-ca.conf
+[ ! -e "$f" ] || [ "$(head -n 1 "$f")" = '# Porthmos certificate authority' ] || exit 1
+rm -f "$f" && /usr/sbin/sshd -t && { ! systemctl is-active -q ssh || systemctl reload ssh; } && rm -rf /etc/ssh/porthmos'''
