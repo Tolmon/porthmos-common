@@ -1,6 +1,6 @@
 # porthmos-api
 
-The messages between a Porthmos Node and its clients: `Hello`, version negotiation, who is asking, requests, refusals, events, reads of the control plane and what a Node sees of its server. Not published.
+The messages between a Porthmos Node and its clients: `Hello`, version negotiation, who is asking, requests, refusals, events, reads of the control plane, what a Node sees of its server and what it recorded about it. Not published.
 
 - One message is one JSON object, at most 64 KiB. Framing belongs to the transport, which must enforce the same cap while reading.
 - Both sides send `Hello` and use the highest version both speak (`negotiate`). `API_VERSION` moves only when an older peer can no longer read a message.
@@ -12,11 +12,12 @@ The messages between a Porthmos Node and its clients: `Hello`, version negotiati
 - An event carries names and codes only: never a path with credentials, a command or a value.
 - A Node with the `control` capability answers the messages of the `control` module: `control` with a `control_page` (inventory and desired state) and `tasks` with a `task_page` (queued work and results). One page per connection; ask again with `after` set to `next`. Nothing on the wire changes or queues anything.
 - A Node with the `discovery` capability answers `discovery` of the `discovery` module with a `discovery_report`: its newest reading of the server, or none yet. It holds what the Node can read without root, and what its privileged helper lists: Docker's containers, systemd's services and the interface addresses.
+- A Node with the `metrics` capability answers `metrics` of the `metrics` module (a time range) with a `metrics_page`: what it recorded about its server, oldest first. One page per connection; ask again with `from` set to `next`.
 - A side that refuses sends `refused` with the error code before it closes. It never answers a `refused`, and the other side must cope with a close without one.
 
 ## Compatibility
 
-No Node or desktop that speaks this API has been released. `request` and `refused` joined version 1 for that reason: the v0.7.0 crate does not read them. So did `events`, `event_batch`, `control`, `control_page`, `tasks`, `task_page`, `discovery` and `discovery_report`, which a peer only gets if it asks. From the first released Node, a message an older peer must read needs a new version.
+No Node or desktop that speaks this API has been released. `request` and `refused` joined version 1 for that reason: the v0.7.0 crate does not read them. So did `events`, `event_batch`, `control`, `control_page`, `tasks`, `task_page`, `discovery`, `discovery_report`, `metrics` and `metrics_page`, which a peer only gets if it asks. From the first released Node, a message an older peer must read needs a new version.
 
 | API version | porthmos-common | Node releases | Desktop releases |
 | --- | --- | --- | --- |

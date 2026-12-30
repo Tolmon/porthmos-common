@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-use porthmos_api::{API_VERSION, API_VERSIONS, Message, control, decode, discovery, encode, negotiate};
+use porthmos_api::{API_VERSION, API_VERSIONS, Message, control, decode, discovery, encode, metrics, negotiate};
 use serde_json::Value;
 
 fn files(dir: &str) -> Vec<(String, Vec<u8>)> {
@@ -50,6 +50,7 @@ fn each_invalid_message_is_refused_with_its_code() {
         assert_eq!(decode(&bytes).expect_err(&name).code, code, "{name}");
         assert_eq!(control::decode(&bytes).expect_err(&name).code, code, "{name}");
         assert_eq!(discovery::decode(&bytes).expect_err(&name).code, code, "{name}");
+        assert_eq!(metrics::decode(&bytes).expect_err(&name).code, code, "{name}");
     }
 }
 
@@ -93,6 +94,49 @@ fn every_discovery_message_reads_and_writes_unchanged() {
         }
     }
     assert_eq!(types, BTreeSet::from(["discovery", "discovery_report"]));
+}
+
+#[test]
+fn every_metrics_message_reads_and_writes_unchanged() {
+    let mut types = BTreeSet::new();
+    for version in API_VERSIONS {
+        for (name, bytes) in files(&format!("node-api/metrics/v{version}")) {
+            let message = metrics::decode(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            let written: Value = serde_json::from_slice(&metrics::encode(&message).unwrap()).unwrap();
+            assert_eq!(written, wire, "{name}");
+            wire["added_later"] = Value::Bool(true);
+            assert_eq!(metrics::decode(&serde_json::to_vec(&wire).unwrap()), Ok(message.clone()), "{name}");
+            types.insert(match message {
+                metrics::Message::Metrics { .. } => "metrics",
+                metrics::Message::MetricsPage { .. } => "metrics_page",
+            });
+        }
+    }
+    assert_eq!(types, BTreeSet::from(["metrics", "metrics_page"]));
+}
+
+#[test]
+fn a_page_is_bounded_and_rises_up_to_its_cursor() {
+    use discovery::MAX_NAME_BYTES;
+    use metrics::{ContainerState, MAX_SAMPLE_CONTAINERS, MAX_SAMPLES, Message, Sample, decode, encode};
+    let at = |at| Sample { at, ..Sample::default() };
+    let page = |samples, next| Message::MetricsPage { samples, next };
+    assert!(encode(&page(vec![at(1), at(2)], Some(3))).is_ok());
+    let container = ContainerState { name: "a".into(), state: "running".into() };
+    let with = |containers| Sample { containers: Some(containers), ..Sample::default() };
+    for over in [
+        page(vec![at(2), at(1)], None),
+        page(vec![at(1), at(1)], None),
+        page(vec![at(2)], Some(2)),
+        page((0..=MAX_SAMPLES as u64).map(at).collect(), None),
+        page(vec![with(vec![container.clone(); MAX_SAMPLE_CONTAINERS + 1])], None),
+        page(vec![with(vec![ContainerState { name: "a".repeat(MAX_NAME_BYTES + 1), ..container.clone() }])], None),
+        page(vec![with(vec![ContainerState { state: "a\nb".into(), ..container.clone() }])], None),
+    ] {
+        assert!(encode(&over).is_err(), "{over:?}");
+        assert!(decode(&serde_json::to_vec(&over).unwrap()).is_err());
+    }
 }
 
 #[test]
