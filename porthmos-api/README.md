@@ -12,14 +12,14 @@ The messages between a Porthmos Node and its clients: `Hello`, version negotiati
 - An event carries names and codes only: never a path with credentials, a command or a value.
 - A Node with the `control` capability answers the messages of the `control` module: `control` with a `control_page` (inventory and desired state) and `tasks` with a `task_page` (queued work and results). One page per connection; ask again with `after` set to `next`. It changes nothing.
 - A Node with the `write` capability answers the messages of the `write` module: `set_item` and `remove_item` with `changed`, `queue_task` with `task_queued`, or `refused`. One change per connection, each with an `operation_id` and `epoch`. The Node decides who may write.
-- A Node with the `secret_write` capability also answers `set_secret` with `secret_set` and `delete_secret` with `secret_deleted`. There is no message that reads a secret. The value is redacted in `Debug` and wiped when its `SecretText` is dropped; a sender and a receiver wipe their own buffers.
+- A Node with the `secret_write` capability answers the messages of the `secret` module: `set_secret` with `secret_set` and `delete_secret` with `secret_deleted`, or `refused`. There is no message that reads a secret. The value is redacted in `Debug` and wiped when its `SecretText` is dropped; a sender and a receiver wipe their own buffers.
 - A Node with the `discovery` capability answers `discovery` of the `discovery` module with a `discovery_report`: its newest reading of the server, or none yet. It holds what the Node can read without root, and what its privileged helper lists: Docker's containers, systemd's services and the interface addresses.
 - A Node with the `metrics` capability answers `metrics` of the `metrics` module (a time range) with a `metrics_page`: what it recorded about its server, oldest first. One page per connection; ask again with `from` set to `next`.
 - A side that refuses sends `refused` with the error code before it closes. It never answers a `refused`, and the other side must cope with a close without one.
 
 ## Compatibility
 
-No Node or desktop that speaks this API has been released. `request` and `refused` joined version 1 for that reason: the v0.7.0 crate does not read them. So did `events`, `event_batch`, `control`, `control_page`, `tasks`, `task_page`, `discovery`, `discovery_report`, `metrics`, `metrics_page` and the `write` messages, which a peer only gets if it asks. From the first released Node, a message an older peer must read needs a new version.
+No Node or desktop that speaks this API has been released. `request` and `refused` joined version 1 for that reason: the v0.7.0 crate does not read them. So did `events`, `event_batch`, `control`, `control_page`, `tasks`, `task_page`, `discovery`, `discovery_report`, `metrics`, `metrics_page` and the `write` and `secret` messages, which a peer only gets if it asks. From the first released Node, a message an older peer must read needs a new version.
 
 | API version | porthmos-common | Node releases | Desktop releases |
 | --- | --- | --- | --- |
