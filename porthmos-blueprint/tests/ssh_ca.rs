@@ -1,6 +1,4 @@
-use porthmos_blueprint::Blueprint;
-
-const SSH_CA: &str = include_str!("../blueprints/ssh-ca.toml");
+use porthmos_blueprint::{Blueprint, SSH_CA};
 
 #[cfg(unix)]
 #[test]

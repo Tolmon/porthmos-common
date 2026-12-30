@@ -17,3 +17,6 @@ mod text;
 pub use engine::{Checks, Outcome, Plan, PlannedStep, Report, apply, plan, revert};
 pub use format::{Blueprint, FORMAT, MAX_BYTES, MAX_COMMAND_BYTES, MAX_STEPS, Step};
 pub use text::ErrorOutput;
+
+/// The `ssh-ca` blueprint: a server trusts the CA named in `/etc/porthmos/ssh-ca`. See the README.
+pub const SSH_CA: &str = include_str!("../blueprints/ssh-ca.toml");
