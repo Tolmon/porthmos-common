@@ -152,6 +152,7 @@ first, all owned by root and writable by nobody else; they are public keys and u
 | `/etc/porthmos/ssh-ca/ca.pub` | the CA's public key, one a line if there are several |
 | `/etc/porthmos/ssh-ca/recovery.pub` | the public half of your recovery key |
 | `/etc/porthmos/ssh-ca/principals/<account>` | the users who may log in to that account, `porthmos-user:NAME` a line |
+| `/etc/porthmos/ssh-ca/revoked` | optional: serial numbers of certificates to refuse, one a line |
 
 **The recovery key** is an ordinary key pair whose private half you keep offline. Add the public half to
 `/root/.ssh/authorized_keys` yourself, without options, and test that it logs in: the step only checks that the
@@ -160,20 +161,28 @@ line is there.
 - A certificate logs in to an account only if its user is listed for that account. An account without a file
   accepts no certificate. Give each person their own account: the logs name the account, and only sshd's own log
   (key id and serial) says which of the users of a shared account such as `deploy` logged in.
+- **Revoking a certificate**: add its serial (the CA's owner logs each one) to `revoked` and run the step again.
+  sshd refuses it from the next login; a server not yet told refuses it when it expires, at most 24 hours later.
+  The step builds `/etc/ssh/porthmos-revoked` with the server's `ssh-keygen`. That list only grows: removing a
+  serial from the input, or reverting, does not bring a certificate back. Open sessions stay open, and keys in
+  `authorized_keys` are not affected.
+- **Keep `/etc/ssh/porthmos-revoked`**: while sshd's settings name it and it is missing or damaged, sshd refuses
+  every key login, the recovery key too.
+- Version 2 of this blueprint, which an older app may still run, turns the list off again.
 - **From version 1 of this blueprint** the files listed roles, so anyone with a role could log in to any account
   listing it. Version 2 refuses those files and changes nothing: put `porthmos-user:NAME` lines in every one,
   then run it again. Certificates need the `porthmos-user:NAME` principal, so issue new ones first; they still
   work on servers that have not been changed.
-- The step refuses if `TrustedUserCAKeys`, `AuthorizedPrincipalsFile` or `AuthorizedPrincipalsCommand` is set
-  already, if sshd includes files from outside `sshd_config.d`, if AllowUsers, DenyUsers, a group rule or
+- The step refuses if `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand` or
+  `RevokedKeys` is set already, if sshd includes files from outside `sshd_config.d`, if AllowUsers, DenyUsers, a group rule or
   AuthenticationMethods is set, or if root cannot log in with a key.
-- It writes `/etc/ssh/porthmos` and `sshd_config.d/50-porthmos-ca.conf`, runs `sshd -t` and `sshd -T`, reloads and
+- It writes `/etc/ssh/porthmos`, `/etc/ssh/porthmos-revoked` and `sshd_config.d/50-porthmos-ca.conf`, runs `sshd -t` and `sshd -T`, reloads and
   asks sshd for its host key. If any of these fails, the previous files are restored.
 - **It cannot log in with a certificate**, because the CA's private key is not on the server. Do that yourself
   right after, and revert if it fails.
 - After changing a file under `/etc/porthmos/ssh-ca` (a new CA key, other users), run it again.
 - Reverting removes the trust, including after later runs. It keeps `/etc/porthmos/ssh-ca`. Sessions already open
-  stay open. There is no revocation list: a certificate works until it expires.
+  stay open.
 
 ## Porthmos Node
 
