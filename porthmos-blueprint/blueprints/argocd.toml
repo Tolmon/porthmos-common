@@ -1,0 +1,81 @@
+# Argo CD v3.6.7 Core (no API server, web UI or login) in the cluster of a k3s server made by the k3s-server
+# blueprint. It can change everything in that cluster. The manifest is pinned by checksum; its images are pulled
+# by tag at run time. Another installation of Argo CD is never taken over, and no version is upgraded.
+# Reverting removes the controllers and keeps the Application, ApplicationSet and AppProject types and objects,
+# the settings, the Secrets, the argocd namespace and everything that was deployed.
+format = 1
+name = "argocd"
+version = 1
+
+[[steps]]
+id = "argocd-manifest"
+title = "Download the Argo CD v3.6.7 core manifest and verify its checksum (k3s servers only)"
+root = true
+check = '''
+f=/etc/porthmos/argocd/core-install-v3.6.7.yaml
+echo "4ef58c3726ada9932de025ac6891cf473e2aefacfbf4d70b63a44f287947094f  $f" | sha256sum -c --status 2>/dev/null'''
+action = '''
+[ -e /etc/systemd/system/k3s.service ] || { echo 'Refusing: this machine is not a k3s server; run the k3s-server blueprint first.' >&2; exit 1; }
+if ! command -v curl >/dev/null; then
+  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 curl ca-certificates || exit 1
+fi
+install -d -m 0755 /etc/porthmos /etc/porthmos/argocd || exit 1
+f=/etc/porthmos/argocd/core-install-v3.6.7.yaml
+t=$(mktemp "$f.XXXXXX") || exit 1
+trap 'rm -f "$t"' EXIT
+curl -fsSL --proto '=https' --retry 3 -o "$t" https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/core-install.yaml || exit 1
+echo "4ef58c3726ada9932de025ac6891cf473e2aefacfbf4d70b63a44f287947094f  $t" | sha256sum -c --status || { echo 'Refusing: the download does not match its pinned checksum.' >&2; exit 1; }
+chmod 0644 "$t" && mv "$t" "$f"'''
+verify = "[ -f /etc/porthmos/argocd/core-install-v3.6.7.yaml ]"
+reverse = '''
+rm -f /etc/porthmos/argocd/core-install-v3.6.7.yaml && { rmdir /etc/porthmos/argocd 2>/dev/null || true; }'''
+
+[[steps]]
+id = "argocd"
+title = "Install Argo CD Core in the cluster. Reverting removes its controllers and keeps applications, settings, secrets and what was deployed"
+root = true
+check = '''
+k=/usr/local/bin/k3s
+f=/etc/porthmos/argocd/core-install-v3.6.7.yaml
+[ "$($k kubectl get namespace argocd -o 'jsonpath={.metadata.annotations.porthmos\.dev/argocd}' 2>/dev/null)" = v3.6.7 ] &&
+  $k kubectl diff --server-side --force-conflicts -n argocd -f "$f" >/dev/null 2>&1 &&
+  $k kubectl -n argocd get appproject default >/dev/null 2>&1 || exit 1
+for w in deployment/argocd-applicationset-controller deployment/argocd-redis deployment/argocd-repo-server statefulset/argocd-application-controller; do
+  $k kubectl -n argocd rollout status "$w" --timeout=5s >/dev/null 2>&1 || exit 1
+done'''
+action = '''
+k=/usr/local/bin/k3s
+f=/etc/porthmos/argocd/core-install-v3.6.7.yaml
+refuse() { echo "Refusing: $1 Nothing in the cluster was changed." >&2; exit 1; }
+found=$($k kubectl get namespace argocd --ignore-not-found -o 'jsonpath={.metadata.name} {.metadata.annotations.porthmos\.dev/argocd}') || exit 1
+case $found in
+  'argocd v3.6.7') ;;
+  '')
+    crd=$($k kubectl get crd applications.argoproj.io --ignore-not-found -o name) || exit 1
+    [ -z "$crd" ] || refuse "this cluster already has Argo CD's Application type, installed by something else."
+    printf '%s\n' 'apiVersion: v1' 'kind: Namespace' 'metadata:' '  name: argocd' '  annotations:' '    porthmos.dev/argocd: v3.6.7' |
+      $k kubectl create -f - >/dev/null || exit 1 ;;
+  *) refuse "the argocd namespace exists and was not made by this version of the blueprint." ;;
+esac
+$k kubectl apply --server-side --force-conflicts -n argocd -f "$f" >/dev/null || exit 1
+# The usual permissive default project, which only Argo CD's API server would make. One that exists is left alone.
+p=$($k kubectl -n argocd get appproject default --ignore-not-found -o name) || exit 1
+[ -n "$p" ] || printf '%s\n' 'apiVersion: argoproj.io/v1alpha1' 'kind: AppProject' 'metadata:' '  name: default' '  namespace: argocd' \
+  'spec:' '  sourceRepos: ["*"]' '  destinations: [{server: "*", namespace: "*"}]' '  clusterResourceWhitelist: [{group: "*", kind: "*"}]' |
+  $k kubectl create -f - >/dev/null'''
+verify = '''
+k=/usr/local/bin/k3s
+for w in deployment/argocd-applicationset-controller deployment/argocd-redis deployment/argocd-repo-server statefulset/argocd-application-controller; do
+  if ! $k kubectl -n argocd rollout status "$w" --timeout=300s >/dev/null; then
+    echo "$w is not ready after 5 minutes; Kubernetes keeps trying. The pods:" >&2
+    $k kubectl -n argocd get pods >&2
+    exit 1
+  fi
+done'''
+# Every document of the manifest but the types, settings and Secrets, so that no object a person made goes with it.
+reverse = '''
+f=/etc/porthmos/argocd/core-install-v3.6.7.yaml
+echo "4ef58c3726ada9932de025ac6891cf473e2aefacfbf4d70b63a44f287947094f  $f" | sha256sum -c --status || { echo "Refusing: $f is missing or changed. Run the blueprint again, then revert." >&2; exit 1; }
+rest=$(awk 'function keep() { if (d !~ /\nkind: (CustomResourceDefinition|ConfigMap|Secret)\n/) printf "---%s", d; d = "\n" }
+  BEGIN { d = "\n" } /^---$/ { keep(); next } { d = d $0 "\n" } END { keep() }' "$f") || exit 1
+printf '%s\n' "$rest" | /usr/local/bin/k3s kubectl delete -n argocd --ignore-not-found --wait=true --timeout=300s -f - >/dev/null'''

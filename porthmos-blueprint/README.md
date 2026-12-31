@@ -28,8 +28,8 @@ is refused, by the same pattern matching as in a manifest repository, which cann
 
 ## Built-in blueprints
 
-The files below are in the crate as `DOCKER_HOST`, `CADDY`, `K3S_SERVER`, `K3S_AGENT`, `SSH_CA`, `NODE` and
-`NODE_REMOVE`; `BUILT_IN` lists all of them.
+The files below are in the crate as `DOCKER_HOST`, `CADDY`, `K3S_SERVER`, `K3S_AGENT`, `ARGOCD`, `SSH_CA`,
+`NODE` and `NODE_REMOVE`; `BUILT_IN` lists all of them.
 
 ## Docker host
 
@@ -119,6 +119,27 @@ token: the content of /var/lib/rancher/k3s/server/node-token on the server
   NodePort services stay closed.
 - Reverting stops and removes the service and the binary. Containers that are running keep running until a
   reboot. `/var/lib/rancher/k3s` (the cluster's data on a server) and `/etc/rancher` stay.
+
+## Argo CD
+
+[`blueprints/argocd.toml`](blueprints/argocd.toml) installs [Argo CD](https://argo-cd.readthedocs.io/) v3.6.7 in the
+cluster of a k3s server; run it on that server after `k3s-server`. It is the
+[core installation](https://argo-cd.readthedocs.io/en/stable/operator-manual/core/): the controllers that sync from
+git, with no API server, web UI or password. Sync state, health and history are on the `Application` objects.
+
+- The manifest is downloaded from the release tag and compared with a pinned SHA-256, then applied with
+  server-side apply. Its two images (Argo CD and Redis) are pulled by tag, which the checksum does not cover.
+- **Argo CD can change everything in the cluster**, so anyone who can write an `Application`, or push to a
+  repository one syncs from, can too.
+- The blueprint creates no repository credentials and no `Application`. It makes the usual `default` project, which
+  allows every repository, namespace and kind, if there is none; one you have narrowed is left alone.
+- It refuses a cluster that already has Argo CD, or an `argocd` namespace it did not make. It does not upgrade.
+  Running it again restores fields of the manifest that were changed by hand.
+- Reverting removes the controllers, their services and permissions. **It keeps** the `Application`,
+  `ApplicationSet` and `AppProject` types and objects, the settings, the Secrets (repository credentials), the
+  `argocd` namespace and everything that was deployed, which keeps running. Running the blueprint again picks them
+  up. To remove them too, first delete the applications, deciding for each whether its resources go with it, then
+  the namespace and the three `*.argoproj.io` definitions.
 
 ## SSH certificate authority
 
