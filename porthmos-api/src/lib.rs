@@ -10,6 +10,7 @@ pub mod discovery;
 pub mod logs;
 pub mod metrics;
 pub mod secret;
+pub mod silence;
 pub mod write;
 
 use porthmos_error::Error;
