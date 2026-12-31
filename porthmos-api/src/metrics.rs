@@ -24,7 +24,8 @@ pub const MAX_SAMPLE_SERIES: usize = 32;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Message {
-    /// The samples from `from` to `to`, both included, in milliseconds since the Unix epoch.
+    /// The samples from `from` to `to`, both included, in milliseconds since the Unix epoch. A Node may keep
+    /// older days at a coarser stretch (an hour), so samples can be further apart there.
     Metrics {
         /// As in `Asking`.
         subject: Subject,
