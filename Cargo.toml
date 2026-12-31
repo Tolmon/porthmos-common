@@ -3,20 +3,20 @@ resolver = "3"
 members = ["porthmos-*"]
 
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Tolmon/porthmos-common"
 
 [workspace.dependencies]
-porthmos-audit = { path = "porthmos-audit", version = "0.15.0" }
-porthmos-error = { path = "porthmos-error", version = "0.15.0" }
-porthmos-exec = { path = "porthmos-exec", version = "0.15.0" }
-porthmos-manifest = { path = "porthmos-manifest", version = "0.15.0" }
-porthmos-ops = { path = "porthmos-ops", version = "0.15.0" }
-porthmos-redact = { path = "porthmos-redact", version = "0.15.0" }
-porthmos-shell-risk = { path = "porthmos-shell-risk", version = "0.15.0" }
+porthmos-audit = { path = "porthmos-audit", version = "0.16.0" }
+porthmos-error = { path = "porthmos-error", version = "0.16.0" }
+porthmos-exec = { path = "porthmos-exec", version = "0.16.0" }
+porthmos-manifest = { path = "porthmos-manifest", version = "0.16.0" }
+porthmos-ops = { path = "porthmos-ops", version = "0.16.0" }
+porthmos-redact = { path = "porthmos-redact", version = "0.16.0" }
+porthmos-shell-risk = { path = "porthmos-shell-risk", version = "0.16.0" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 regex = "1"
 serde = { version = "1.0.229", features = ["derive"] }

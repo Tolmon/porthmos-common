@@ -95,13 +95,48 @@ pub struct App {
     pub hosts: Vec<String>,
     /// Ports it takes on each of those hosts.
     #[serde(default)]
-    pub ports: Vec<NonZeroU16>,
+    pub ports: Vec<Port>,
     /// Environment variables.
     #[serde(default)]
     pub env: BTreeMap<String, EnvValue>,
     /// Secrets delivered as files, by file name. Every value is a secret reference.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+}
+
+/// A port of an app: `8080`, or `"8080:80"` when the app listens on another number than the host's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "WrittenPort")]
+pub struct Port {
+    /// The port taken on the host, which a route names.
+    pub host: NonZeroU16,
+    /// The port the app listens on.
+    pub container: NonZeroU16,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WrittenPort {
+    One(NonZeroU16),
+    Pair(String),
+}
+
+impl TryFrom<WrittenPort> for Port {
+    type Error = &'static str;
+
+    fn try_from(written: WrittenPort) -> Result<Self, Self::Error> {
+        let number = |text: &str| {
+            let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+            text.parse::<NonZeroU16>().ok().filter(|_| digits)
+        };
+        match written {
+            WrittenPort::One(port) => Some(Port { host: port, container: port }),
+            WrittenPort::Pair(text) => text
+                .split_once(':')
+                .and_then(|(host, container)| Some(Port { host: number(host)?, container: number(container)? })),
+        }
+        .ok_or("a port is a number or \"host:container\"")
+    }
 }
 
 /// The value of an environment variable.

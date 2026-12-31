@@ -48,7 +48,7 @@ version = 1
 [apps.web]
 image = "ghcr.io/acme/shop:1.4.2"
 hosts = ["web1"]
-ports = [8080]                          # two apps cannot take the same port on a host
+ports = [8080, "9000:80"]               # "host:app"; two apps cannot take the same host port on a host
 
 [apps.web.env]
 LOG_LEVEL = "info"
