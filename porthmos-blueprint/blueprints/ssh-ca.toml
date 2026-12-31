@@ -2,18 +2,20 @@
 # The public keys and principals are read from /etc/porthmos/ssh-ca on the server; see the README.
 format = 1
 name = "ssh-ca"
-version = 2
+version = 3
 
 [[steps]]
 id = "ssh-ca-trust"
-title = "Trust the CA in /etc/porthmos/ssh-ca for certificate logins; needs an offline recovery key for root"
+title = "Trust the CA in /etc/porthmos/ssh-ca for certificate logins, except revoked ones; needs an offline recovery key for root"
 root = true
 check = '''
 i=/etc/porthmos/ssh-ca
 d=/etc/ssh/porthmos
 f=/etc/ssh/sshd_config.d/50-porthmos-ca.conf
+# Not under $d: sshd refuses every key, the recovery key too, while this file is missing. Nothing removes it.
+r=/etc/ssh/porthmos-revoked
 mark='# Porthmos certificate authority'
-conf=$(printf '%s\n' "$mark" "TrustedUserCAKeys $d/ca.pub" "AuthorizedPrincipalsFile $d/principals/%u")
+conf=$(printf '%s\n' "$mark" "TrustedUserCAKeys $d/ca.pub" "AuthorizedPrincipalsFile $d/principals/%u" "RevokedKeys $r")
 set -f
 # The recovery key, with no options in front of it, is still one of root's keys.
 recovery() {
@@ -24,18 +26,23 @@ recovery() {
 trusts() {
   c=$(/usr/sbin/sshd -T -C "user=$1") &&
     echo "$c" | grep -qxF "trustedusercakeys $d/ca.pub" &&
-    echo "$c" | grep -qxF "authorizedprincipalsfile $d/principals/%u"
+    echo "$c" | grep -qxF "authorizedprincipalsfile $d/principals/%u" &&
+    echo "$c" | grep -qxF "revokedkeys $r"
 }
 [ -f "$f" ] && [ "$(cat "$f")" = "$conf" ] && cmp -s "$i/ca.pub" "$d/ca.pub" &&
   diff -rq "$i/principals" "$d/principals" >/dev/null 2>&1 && recovery &&
-  [ -z "$(find "$d" "$f" \( ! -user root -o -perm /022 \))" ] || exit 1
+  { { [ ! -e "$i/revoked" ] && [ ! -e "$d/revoked" ]; } || cmp -s "$i/revoked" "$d/revoked"; } &&
+  ssh-keygen -Q -f "$r" "$i/recovery.pub" >/dev/null 2>&1 &&
+  [ -z "$(find "$d" "$f" "$r" \( ! -user root -o -perm /022 \))" ] || exit 1
 for a in root $(ls -A "$d/principals"); do trusts "$a" || exit 1; done'''
 action = '''
 i=/etc/porthmos/ssh-ca
 d=/etc/ssh/porthmos
 f=/etc/ssh/sshd_config.d/50-porthmos-ca.conf
+# Not under $d: sshd refuses every key, the recovery key too, while this file is missing. Nothing removes it.
+r=/etc/ssh/porthmos-revoked
 mark='# Porthmos certificate authority'
-conf=$(printf '%s\n' "$mark" "TrustedUserCAKeys $d/ca.pub" "AuthorizedPrincipalsFile $d/principals/%u")
+conf=$(printf '%s\n' "$mark" "TrustedUserCAKeys $d/ca.pub" "AuthorizedPrincipalsFile $d/principals/%u" "RevokedKeys $r")
 set -f
 # The recovery key, with no options in front of it, is still one of root's keys.
 recovery() {
@@ -46,7 +53,8 @@ recovery() {
 trusts() {
   c=$(/usr/sbin/sshd -T -C "user=$1") &&
     echo "$c" | grep -qxF "trustedusercakeys $d/ca.pub" &&
-    echo "$c" | grep -qxF "authorizedprincipalsfile $d/principals/%u"
+    echo "$c" | grep -qxF "authorizedprincipalsfile $d/principals/%u" &&
+    echo "$c" | grep -qxF "revokedkeys $r"
 }
 refuse() { echo "Refusing: $1 SSH was not changed." >&2; exit 1; }
 # Only root can have written it.
@@ -71,11 +79,20 @@ for a in $accounts; do
   safe "$p" && [ -f "$p" ] && [ -s "$p" ] && ! grep -qvxE 'porthmos-user:[A-Za-z0-9._-]{1,64}' "$p" ||
     refuse "$p must be root's and hold only porthmos-user:NAME lines (role lines are no longer accepted)."
 done
+if [ -e "$i/revoked" ] || [ -L "$i/revoked" ]; then
+  safe "$i/revoked" && [ -f "$i/revoked" ] && ! grep -qvxE '[1-9][0-9]{0,18}' "$i/revoked" ||
+    refuse "$i/revoked must be root's and hold only certificate serial numbers, one a line."
+fi
+# A new list would start without what the damaged one revoked.
+if [ -e "$r" ] || [ -L "$r" ]; then
+  safe "$r" && ssh-keygen -Q -l -f "$r" >/dev/null 2>&1 ||
+    refuse "$r is damaged or not only root's, and sshd may refuse every key: restore it, or remove it and run this again from a console."
+fi
 command -v ssh-keyscan >/dev/null || refuse "ssh-keyscan is not installed."
 /usr/sbin/sshd -t || refuse "the sshd configuration is already invalid."
 [ ! -e "$f" ] || [ "$(head -n 1 "$f")" = "$mark" ] || refuse "$f is not from Porthmos."
 # shortcut: options on sshd's command line are not seen; read the unit if a distribution starts using them.
-o=$(grep -RlisE '^[[:space:]]*"?(trustedusercakeys|authorizedprincipals(file|command))"?[[:space:]=]' \
+o=$(grep -RlisE '^[[:space:]]*"?(trustedusercakeys|authorizedprincipals(file|command)|revokedkeys)"?[[:space:]=]' \
   /etc/ssh/sshd_config /etc/ssh/sshd_config.d | grep -vxF "$f")
 [ -z "$o" ] || refuse "certificate settings already exist in: $o."
 ! grep -RhisE '^[[:space:]]*include[[:space:]=]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d |
@@ -84,7 +101,7 @@ o=$(grep -RlisE '^[[:space:]]*"?(trustedusercakeys|authorizedprincipals(file|com
 if [ ! -e "$f" ]; then
   for a in root $accounts; do
     c=$(/usr/sbin/sshd -T -C "user=$a") || refuse "cannot read the sshd configuration."
-    ! echo "$c" | grep -E '^(trustedusercakeys|authorizedprincipals(file|command)) ' | grep -qv ' none$' ||
+    ! echo "$c" | grep -E '^(trustedusercakeys|authorizedprincipals(file|command)|revokedkeys) ' | grep -qv ' none$' ||
       refuse "certificate settings are already in effect."
   done
 fi
@@ -137,8 +154,21 @@ trap '' HUP PIPE
 trap finish EXIT
 trap 'exit 1' INT TERM
 fail() { echo "Failed: $1" >&2; exit 1; }
+# The list only grows, so a serial stays revoked whatever happens to the input, a rollback included.
+if [ -e "$r" ]; then cp "$r" "$old/krl"; else ssh-keygen -kqf "$old/krl" /dev/null; fi || fail "cannot make $r."
+if [ -s "$i/revoked" ]; then
+  sed 's/^/serial: /' "$i/revoked" > "$old/serials" || fail "cannot read $i/revoked."
+  # A serial is revoked for every CA listed.
+  while IFS= read -r key || [ -n "$key" ]; do
+    printf '%s\n' "$key" > "$old/ca" && ssh-keygen -kqu -f "$old/krl" -s "$old/ca" "$old/serials" || fail "cannot revoke."
+  done < "$i/ca.pub"
+fi
+ssh-keygen -Q -f "$old/krl" "$i/recovery.pub" >/dev/null || fail "the new list revokes the recovery key."
+# Synced: after a power cut an empty list would refuse every key.
+install -m 644 "$old/krl" "$r.new" && sync "$r.new" && mv "$r.new" "$r" && sync /etc/ssh || fail "cannot write $r."
 rm -rf "$d" && install -d -m 755 "$d" "$d/principals" && install -m 644 "$i/ca.pub" "$d/ca.pub" || fail "cannot write $d."
 for a in $accounts; do install -m 644 "$i/principals/$a" "$d/principals/$a" || fail "cannot write $d."; done
+[ ! -e "$i/revoked" ] || install -m 644 "$i/revoked" "$d/revoked" || fail "cannot write $d."
 printf '%s\n' "$conf" > "$f.new" && chmod 644 "$f.new" && mv "$f.new" "$f" || fail "cannot write $f."
 /usr/sbin/sshd -t || fail "sshd rejects the new configuration."
 for a in root $accounts; do trusts "$a" || fail "sshd does not use the new settings for $a."; done
