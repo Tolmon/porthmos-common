@@ -185,6 +185,8 @@ updates it.
   `latest.json` and `SHA256SUMS` against the key in the blueprint (the one Porthmos trusts for its own updates),
   the manifest's expiry, the package's checksum, and that its name and version are those of the manifest. If any
   of these fails, nothing of the Node is installed.
+- The step succeeds only if the Node and every enabled module are running and none restarts while watched for 15
+  seconds. It reports the failure and rolls nothing back.
 - It never downgrades: a release older than the installed version is refused. To go back, install the older
   package by hand, after checking what that release says about the Node's data.
 - The checks download the manifest and its signature, so they need HTTPS to github.com.

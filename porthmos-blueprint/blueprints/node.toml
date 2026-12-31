@@ -3,7 +3,7 @@
 # commands below, before anything is installed. The node-remove blueprint removes it.
 format = 1
 name = "node"
-version = 1
+version = 2
 
 [[steps]]
 id = "node-tools"
@@ -20,6 +20,10 @@ title = "Install or update the Porthmos Node from its latest release, after veri
 root = true
 check = '''
 [ "$(dpkg-query -W -f='${db:Status-Status}' porthmos-node 2>/dev/null)" = installed ] && systemctl is-active -q porthmos-node || exit 1
+# Each module is a service of its own behind its socket; one an administrator has disabled is left out.
+for m in $(systemctl list-unit-files --no-legend --state=enabled 'porthmos-module-*.socket' | sed -n 's/\.socket .*/.service/p'); do
+  systemctl is-active -q "$m" || exit 1
+done
 refuse() { echo "Refusing: $1 Nothing was installed." >&2; exit 1; }
 t=$(mktemp -d) || exit 1
 trap 'rm -rf "$t"' EXIT
@@ -82,6 +86,18 @@ pv=$(dpkg-deb -f "$t/$deb" Version)
 chmod 755 "$t" && apt-get update &&
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 "$t/$deb" &&
   systemctl enable --now porthmos-node'''
-verify = "systemctl is-active -q porthmos-node"
+# The Node and every module run, and none is restarted while watched: one that crashes is not always down when asked.
+# A module that only fails later than this is not caught.
+verify = '''
+units="porthmos-node.service $(systemctl list-unit-files --no-legend --state=enabled 'porthmos-module-*.socket' | sed -n 's/\.socket .*/.service/p')"
+restarts() { systemctl show -p NRestarts --value $units; }
+# Time for the Node to connect to each module, which starts it.
+sleep 5
+before=$(restarts)
+sleep 15
+failed=
+for u in $units; do systemctl is-active -q "$u" || failed="$failed $u"; done
+[ -z "$failed" ] || { echo "Not running:$failed. See journalctl -u for each." >&2; exit 1; }
+[ "$(restarts)" = "$before" ] || { echo "A part of the Node keeps restarting. See journalctl -u 'porthmos-*'." >&2; exit 1; }'''
 # Undoing an update would remove the Node: the node-remove blueprint does that.
 reverse = false
