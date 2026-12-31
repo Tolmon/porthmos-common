@@ -30,6 +30,9 @@ pub const K3S_SERVER: &str = include_str!("../blueprints/k3s-server.toml");
 /// The `k3s-agent` blueprint: an agent node of an existing k3s cluster. See the README.
 pub const K3S_AGENT: &str = include_str!("../blueprints/k3s-agent.toml");
 
+/// The `argocd` blueprint: Argo CD Core in the cluster of a k3s server. See the README.
+pub const ARGOCD: &str = include_str!("../blueprints/argocd.toml");
+
 /// The `ssh-ca` blueprint: a server trusts the CA named in `/etc/porthmos/ssh-ca`. See the README.
 pub const SSH_CA: &str = include_str!("../blueprints/ssh-ca.toml");
 
@@ -40,4 +43,4 @@ pub const NODE: &str = include_str!("../blueprints/node.toml");
 pub const NODE_REMOVE: &str = include_str!("../blueprints/node-remove.toml");
 
 /// Every blueprint that comes with this crate, in the order to offer them.
-pub const BUILT_IN: &[&str] = &[DOCKER_HOST, CADDY, K3S_SERVER, K3S_AGENT, SSH_CA, NODE, NODE_REMOVE];
+pub const BUILT_IN: &[&str] = &[DOCKER_HOST, CADDY, K3S_SERVER, K3S_AGENT, ARGOCD, SSH_CA, NODE, NODE_REMOVE];
