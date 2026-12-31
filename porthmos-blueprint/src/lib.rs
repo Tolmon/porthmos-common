@@ -33,5 +33,11 @@ pub const K3S_AGENT: &str = include_str!("../blueprints/k3s-agent.toml");
 /// The `ssh-ca` blueprint: a server trusts the CA named in `/etc/porthmos/ssh-ca`. See the README.
 pub const SSH_CA: &str = include_str!("../blueprints/ssh-ca.toml");
 
+/// The `node` blueprint: installs or updates the Porthmos Node from its latest signed release. See the README.
+pub const NODE: &str = include_str!("../blueprints/node.toml");
+
+/// The `node-remove` blueprint: removes the Node and keeps its data and routes. See the README.
+pub const NODE_REMOVE: &str = include_str!("../blueprints/node-remove.toml");
+
 /// Every blueprint that comes with this crate, in the order to offer them.
-pub const BUILT_IN: &[&str] = &[DOCKER_HOST, CADDY, K3S_SERVER, K3S_AGENT, SSH_CA];
+pub const BUILT_IN: &[&str] = &[DOCKER_HOST, CADDY, K3S_SERVER, K3S_AGENT, SSH_CA, NODE, NODE_REMOVE];

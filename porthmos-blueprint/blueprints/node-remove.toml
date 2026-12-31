@@ -1,0 +1,21 @@
+# Removes the Porthmos Node that the node blueprint installed. The package is removed, not purged: the Node's
+# database, keys, secrets and module data stay. The routes it published stay in Caddy, which reads them from
+# /var/lib/porthmos-caddy/routes.caddy (see the caddy blueprint), and are yours to edit from then on.
+format = 1
+name = "node-remove"
+version = 1
+
+[[steps]]
+id = "node-remove"
+title = "Remove the Node. Its data and secrets stay in /var/lib/porthmos-node*; Caddy keeps serving its routes"
+root = true
+check = '''
+case $(dpkg-query -W -f='${db:Status-Status}' porthmos-node 2>/dev/null) in
+  '' | not-installed | config-files) exit 0 ;;
+esac
+exit 1'''
+action = "DEBIAN_FRONTEND=noninteractive apt-get remove -y -o DPkg::Lock::Timeout=300 porthmos-node"
+# A running Caddy must still accept its configuration, the routes included.
+verify = '''
+! systemctl is-active -q caddy || caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null'''
+reverse = false
