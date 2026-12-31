@@ -146,3 +146,40 @@ fn a_project_cannot_be_named_node() {
     fs::write(&file, project.replace("\"shop\"", "\"node\"")).unwrap();
     assert_eq!(codes(&load(dir.path()).unwrap_err()), ["manifest.name"]);
 }
+
+#[test]
+fn a_port_is_a_number_or_a_host_and_an_app_port() {
+    let project = "format = 1\nname = \"shop\"\nhosts = [\"web1\"]\n[environments.dev]\n";
+    let read = |ports: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("env")).unwrap();
+        std::fs::write(dir.path().join("project.toml"), project).unwrap();
+        let app = |name: &str, ports: &str| {
+            format!("[apps.{name}]\nimage = \"nginx\"\nhosts = [\"web1\"]\nports = {ports}\n")
+        };
+        std::fs::write(dir.path().join("env/dev.toml"), app("web", ports) + &app("api", "[\"9000:80\"]")).unwrap();
+        load(dir.path())
+    };
+    let manifest = read("[8080, \"8081:80\"]").unwrap();
+    let ports: Vec<(u16, u16)> = manifest.environments["dev"].apps["web"]
+        .ports
+        .iter()
+        .map(|port| (port.host.get(), port.container.get()))
+        .collect();
+    assert_eq!(ports, [(8080, 8080), (8081, 80)]);
+    // The host port is what is taken.
+    assert_eq!(read("[\"9000:81\"]").unwrap_err()[0].code, "manifest.port_conflict");
+    for bad in [
+        "[0]",
+        "[\"80\"]",
+        "[\"0:80\"]",
+        "[\"80:0\"]",
+        "[\"+80:80\"]",
+        "[\"80:80:80\"]",
+        "[\"127.0.0.1:80:80\"]",
+        "[\"65536:80\"]",
+        "[\"80:80/udp\"]",
+    ] {
+        assert_eq!(read(bad).unwrap_err()[0].code, "manifest.invalid", "{bad}");
+    }
+}

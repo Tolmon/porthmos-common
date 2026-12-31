@@ -256,8 +256,8 @@ fn check_environment(
             errors.add("manifest.value", source.at(&["apps", name, "image"]), "not an image reference");
         }
         for host in app.hosts.iter().collect::<BTreeSet<_>>() {
-            for port in &app.ports {
-                if ports.insert((host, *port), name).is_some() {
+            for port in app.ports.iter().map(|port| port.host) {
+                if ports.insert((host, port), name).is_some() {
                     let at = source.at(&["apps", name, "ports"]);
                     errors.add("manifest.port_conflict", at, format!("port {port} is taken on a host"));
                 }
