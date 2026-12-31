@@ -7,6 +7,7 @@ use std::ops::RangeInclusive;
 pub mod checks;
 pub mod control;
 pub mod discovery;
+pub mod logs;
 pub mod metrics;
 pub mod secret;
 pub mod write;
