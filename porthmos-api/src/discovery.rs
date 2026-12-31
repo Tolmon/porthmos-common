@@ -191,6 +191,12 @@ pub struct Container {
     /// Without the file cache it can give back. Left out for one that does not run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_bytes: Option<u64>,
+    /// Bytes received and sent a second since the reading before, over all of its networks. Left out for one that
+    /// does not run or shares the server's network or another container's, and on the first reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_per_second: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_per_second: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

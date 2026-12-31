@@ -112,6 +112,11 @@ pub struct ContainerState {
     /// Without the file cache it can give back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_bytes: Option<u64>,
+    /// Bytes received and sent a second over all of its networks, averaged over the stretch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_per_second: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_per_second: Option<u64>,
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
