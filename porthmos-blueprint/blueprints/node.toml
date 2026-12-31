@@ -1,9 +1,10 @@
 # The Porthmos Node from its latest signed release, on Debian 13 or Ubuntu 26.04, x86_64 or arm64. Running it
 # again installs a newer release and never an older one. The signatures are verified on the server, by the
-# commands below, before anything is installed. The node-remove blueprint removes it.
+# commands below, before anything is installed. An update that leaves a part of the Node not running is undone:
+# the version that was running and its database are put back. The node-remove blueprint removes it.
 format = 1
 name = "node"
-version = 2
+version = 3
 
 [[steps]]
 id = "node-tools"
@@ -16,7 +17,7 @@ reverse = false
 
 [[steps]]
 id = "node"
-title = "Install or update the Porthmos Node from its latest release, after verifying its signature; never downgrades"
+title = "Install or update the Porthmos Node from its latest signed release; a failed update goes back to the version before"
 root = true
 check = '''
 [ "$(dpkg-query -W -f='${db:Status-Status}' porthmos-node 2>/dev/null)" = installed ] && systemctl is-active -q porthmos-node || exit 1
@@ -50,7 +51,8 @@ action = '''
 refuse() { echo "Refusing: $1 Nothing was installed." >&2; exit 1; }
 t=$(mktemp -d) || exit 1
 trap 'rm -rf "$t"' EXIT
-url=https://github.com/Tolmon/porthmos-node/releases/latest/download
+releases=https://github.com/Tolmon/porthmos-node/releases
+url=$releases/latest/download
 # The release key Porthmos trusts for its own updates. The text before it is the fixed header of an Ed25519 key.
 printf '%s\n' '-----BEGIN PUBLIC KEY-----' \
   'MCowBQYDK2VwAyEATmaQh9bUDCWVWseAmj/o7R0lMySIZVLspnTXEwD2l84=' '-----END PUBLIC KEY-----' > "$t/key.pem"
@@ -78,14 +80,77 @@ awk -v f="$deb" '$2 == f' "$t/SHA256SUMS" > "$t/sum"
 [ "$(dpkg-deb -f "$t/$deb" Package)" = porthmos-node ] || refuse "the package is not porthmos-node."
 pv=$(dpkg-deb -f "$t/$deb" Version)
 [ "${pv%-*}" = "$v" ] || refuse "the package and the manifest are of different releases."
-[ "$(dpkg-query -W -f='${db:Status-Status}' porthmos-node 2>/dev/null)" = installed ] && {
-  cur=$(dpkg-query -W -f='${Version}' porthmos-node)
-  ! dpkg --compare-versions "${cur%-*}" gt "$v" || refuse "version $cur is newer than the latest release $v."
+cur=
+case $(dpkg-query -W -f='${db:Status-Status}' porthmos-node 2>/dev/null) in
+  '' | not-installed | config-files) ;;
+  *) cur=$(dpkg-query -W -f='${Version}' porthmos-node)
+    ! dpkg --compare-versions "${cur%-*}" gt "$v" || refuse "version $cur is newer than the latest release $v." ;;
+esac
+# So that apt, which reads as its own user, can open the packages.
+chmod 755 "$t" || exit 1
+apt() { DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 "$@"; }
+# A first install, or the same version again, has nothing to go back to.
+if [ -z "$cur" ] || [ "${cur%-*}" = "$v" ]; then
+  apt-get update && apt "$t/$deb" && systemctl enable --now porthmos-node
+  exit
+fi
+# Before anything changes: the running version's own package, from its signed release.
+new=$t/$deb
+url=$releases/download/v${cur%-*}
+mkdir "$t/old" && cd "$t/old" && t=$t/old && cp ../key.pem . || exit 1
+signed SHA256SUMS && get "$deb" && awk -v f="$deb" '$2 == f' SHA256SUMS | sha256sum -c --strict --status &&
+  [ "$(dpkg-deb -f "$deb" Package) $(dpkg-deb -f "$deb" Version)" = "porthmos-node $cur" ] ||
+  refuse "the package of the running version $cur could not be fetched and verified, so it could not be put back."
+chmod 755 "$t" && old=$t/$deb && t=${t%/old} && cd / || exit 1
+
+db=/var/lib/porthmos-node
+keep=/var/lib/porthmos-node.rollback
+# Root's alone: the copy is readable by nobody the database is not. One update at a time.
+install -d -m 700 "$keep" && exec 9< "$keep" && flock -n 9 || refuse "another update is running."
+# A lost connection must not stop this half way. apt writes to a file, so a closed pipe cannot either.
+trap '' HUP INT TERM PIPE
+quietly() { apt "$@" > "$t/log" 2>&1 || { tail -n 20 "$t/log" >&2; return 1; }; }
+installed() { [ "$(dpkg-query -W -f='${db:Status-Status} ${Version}' porthmos-node)" = "installed $1" ]; }
+healthy() {
+  units="porthmos-node.service $(systemctl list-unit-files --no-legend --state=enabled 'porthmos-module-*.socket' | sed -n 's/\.socket .*/.service/p')"
+  sleep 5; before=$(systemctl show -p NRestarts --value $units); sleep 15
+  for u in $units; do systemctl is-active -q "$u" || { echo "Not running: $u." >&2; return 1; }; done
+  [ "$(systemctl show -p NRestarts --value $units)" = "$before" ] || { echo "A part of the Node keeps restarting." >&2; return 1; }
 }
-# So that apt, which reads as its own user, can open the package.
-chmod 755 "$t" && apt-get update &&
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 "$t/$deb" &&
-  systemctl enable --now porthmos-node'''
+apt-get update || exit 1
+systemctl stop porthmos-node || refuse "the Node could not be stopped."
+copy=$(mktemp -d "$keep/$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") &&
+  { [ ! -e "$db/node.db" ] || cp -p "$db"/node.db* "$copy/"; } && sync ||
+  { rm -rf "$copy"; systemctl start porthmos-node; refuse "the database could not be copied."; }
+drop() { rm -rf "$copy"; rmdir "$keep" 2>/dev/null; }
+quietly "$new" && systemctl enable --now porthmos-node && healthy && { drop; exit 0; }
+
+# apt changed nothing: the Node and its database are as they were.
+installed "$cur" && { systemctl start porthmos-node; drop; refuse "version $v could not be installed."; }
+echo "The update to $v failed. Going back to $cur." >&2
+lost() { echo "$1 The database from before the update is in $copy; do not delete it." >&2; exit 1; }
+# Masked, so that the package cannot start the Node before its database is back.
+trap 'systemctl unmask --runtime porthmos-node; rm -rf "$t"' EXIT
+systemctl mask --runtime porthmos-node && systemctl stop porthmos-node || lost "The Node could not be stopped."
+quietly --allow-downgrades --reinstall "$old" && installed "$cur" || {
+  systemctl unmask --runtime porthmos-node; systemctl start porthmos-node
+  lost "Version $cur could not be installed again."
+}
+# Copied beside it first, then renamed over it: the database is never missing or half written.
+restore() {
+  [ -e "$copy/node.db" ] || return 0
+  rm -f "$db"/.restore-* || return 1
+  for f in "$copy"/node.db*; do cp -p "$f" "$db/.restore-${f##*/}" || return 1; done
+  sync && rm -f "$db"/node.db-* || return 1
+  for f in "$copy"/node.db*; do mv -f "$db/.restore-${f##*/}" "$db/${f##*/}" || return 1; done
+  sync
+}
+restore || lost "The database could not be restored, so the Node is left stopped."
+systemctl unmask --runtime porthmos-node && systemctl reset-failed porthmos-node
+systemctl start porthmos-node && healthy || lost "Version $cur is back but not healthy."
+drop
+echo "Version $v did not run here, so $cur and its database are back. Changes made on the Node during the update are lost." >&2
+exit 1'''
 # The Node and every module run, and none is restarted while watched: one that crashes is not always down when asked.
 # A module that only fails later than this is not caught.
 verify = '''
