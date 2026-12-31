@@ -264,10 +264,37 @@ fn every_secret_message_reads_and_writes_unchanged() {
                 secret::Message::DeleteSecret { .. } => "delete_secret",
                 secret::Message::SecretSet { .. } => "secret_set",
                 secret::Message::SecretDeleted { .. } => "secret_deleted",
+                secret::Message::ListSecrets { .. } => "list_secrets",
+                secret::Message::SecretList { .. } => "secret_list",
             });
         }
     }
-    assert_eq!(types, BTreeSet::from(["delete_secret", "secret_deleted", "secret_set", "set_secret"]));
+    let all = ["delete_secret", "list_secrets", "secret_deleted", "secret_list", "secret_set", "set_secret"];
+    assert_eq!(types, BTreeSet::from(all));
+}
+
+#[test]
+fn a_secret_list_is_bounded_and_rises_up_to_its_cursor() {
+    use secret::{Listed, MAX_LISTED, MAX_REFERENCE_BYTES, Message, decode, encode};
+    let named = |reference: String| Listed { reference, version: 1 };
+    let list = |secrets, next: Option<&str>| Message::SecretList { secrets, next: next.map(String::from) };
+    // The longest page still fits in a message.
+    let longest: Vec<_> = (0..MAX_LISTED).map(|n| named(format!("{n:0>MAX_REFERENCE_BYTES$}"))).collect();
+    let next = longest.last().unwrap().reference.clone();
+    let page = encode(&list(longest, Some(&next))).unwrap();
+    assert!(page.len() <= porthmos_api::MAX_MESSAGE_BYTES && decode(&page).is_ok());
+    let a = || named("a".into());
+    for over in [
+        list(vec![named("b".into()), a()], None),
+        list(vec![a(), a()], None),
+        list(vec![named("b".into())], Some("a")),
+        list((0..=MAX_LISTED).map(|n| named(format!("{n:04}"))).collect(), None),
+        list(vec![named("a\nb".into())], None),
+        list(vec![named("a".repeat(MAX_REFERENCE_BYTES + 1))], None),
+    ] {
+        assert!(encode(&over).is_err(), "{over:?}");
+        assert!(decode(&serde_json::to_vec(&over).unwrap()).is_err());
+    }
 }
 
 #[test]
