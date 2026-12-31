@@ -24,7 +24,8 @@ let issued = ca.sign(&Request {
 ## Rules it enforces
 
 - 8 hours by default (`DEFAULT_LIFETIME`), never more than 24. Validity starts 5 minutes early.
-- Principals are roles only, as `porthmos-role:<role>`, and there is always at least one.
+- Principals are the roles, as `porthmos-role:<role>` (at least one), and the user, as `porthmos-user:<user>`.
+  An account's principals file should list users: a listed role lets everyone with that role log in as that account.
 - Key id `user:<user>/<device>`; a new serial for every certificate, counted in `<key>.serial`.
 - No extension (terminal, port or agent forwarding) unless asked for. Never X11.
 - Only Ed25519 public keys are certified. The CA key file must be encrypted and, on Unix, private

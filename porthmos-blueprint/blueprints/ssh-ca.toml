@@ -2,7 +2,7 @@
 # The public keys and principals are read from /etc/porthmos/ssh-ca on the server; see the README.
 format = 1
 name = "ssh-ca"
-version = 1
+version = 2
 
 [[steps]]
 id = "ssh-ca-trust"
@@ -68,8 +68,8 @@ accounts=$(ls -A "$i/principals")
 for a in $accounts; do
   echo "$a" | grep -qxE '[a-z_][a-z0-9_-]*' && getent passwd "$a" >/dev/null || refuse "$a is not an account."
   p=$i/principals/$a
-  safe "$p" && [ -f "$p" ] && [ -s "$p" ] && ! grep -qvxE 'porthmos-role:[a-z0-9_-]{1,32}' "$p" ||
-    refuse "$p must be root's and hold only porthmos-role:NAME lines."
+  safe "$p" && [ -f "$p" ] && [ -s "$p" ] && ! grep -qvxE 'porthmos-user:[A-Za-z0-9._-]{1,64}' "$p" ||
+    refuse "$p must be root's and hold only porthmos-user:NAME lines (role lines are no longer accepted)."
 done
 command -v ssh-keyscan >/dev/null || refuse "ssh-keyscan is not installed."
 /usr/sbin/sshd -t || refuse "the sshd configuration is already invalid."

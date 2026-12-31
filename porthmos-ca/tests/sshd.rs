@@ -91,7 +91,7 @@ fn sshd_accepts_a_certificate_until_it_expires() {
         "",
     );
     server.put("/etc/ssh/porthmos/ca.pub", &format!("{}\n", ca.public_key().unwrap()));
-    server.put("/etc/ssh/porthmos/principals/deploy", "porthmos-role:operator\n");
+    server.put("/etc/ssh/porthmos/principals/deploy", "porthmos-user:anna\n");
     server.put("/home/deploy/.ssh/authorized_keys", &format!("{recovery_public}\n"));
     server.put("/c/recovery", &recovery_private);
     server.put(
@@ -149,9 +149,10 @@ fn sshd_accepts_a_certificate_until_it_expires() {
     let out = accepted("full", "-tt -o ExitOnForwardFailure=yes -R 0:127.0.0.1:22");
     assert!(!String::from_utf8_lossy(&out.stderr).contains("PTY allocation request failed"));
 
-    let viewer = Request { roles: &["viewer"], ..request };
-    install("viewer", &ca.sign(&viewer).unwrap().certificate);
-    refused("viewer");
+    // Bob has anna's role, and anna's account still refuses him.
+    let bob = Request { user: "bob", ..request };
+    install("bob", &ca.sign(&bob).unwrap().certificate);
+    refused("bob");
 
     install("stranger", &other.sign(&request).unwrap().certificate);
     refused("stranger");

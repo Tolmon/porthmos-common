@@ -145,20 +145,25 @@ git, with no API server, web UI or password. Sync state, health and history are 
 
 [`blueprints/ssh-ca.toml`](blueprints/ssh-ca.toml) makes sshd on a Debian 13 or Ubuntu 26.04 server accept user
 certificates from your own CA (`porthmos-ca` signs them). Ordinary keys keep working. Put these on the server
-first, all owned by root and writable by nobody else; they are public keys and role names, not secrets:
+first, all owned by root and writable by nobody else; they are public keys and user names, not secrets:
 
 | Path | Content |
 |---|---|
 | `/etc/porthmos/ssh-ca/ca.pub` | the CA's public key, one a line if there are several |
 | `/etc/porthmos/ssh-ca/recovery.pub` | the public half of your recovery key |
-| `/etc/porthmos/ssh-ca/principals/<account>` | the roles that may log in to that account, `porthmos-role:NAME` a line |
+| `/etc/porthmos/ssh-ca/principals/<account>` | the users who may log in to that account, `porthmos-user:NAME` a line |
 
 **The recovery key** is an ordinary key pair whose private half you keep offline. Add the public half to
 `/root/.ssh/authorized_keys` yourself, without options, and test that it logs in: the step only checks that the
 line is there.
 
-- A certificate logs in to an account only if it carries a role listed for that account. An account without a
-  file accepts no certificate.
+- A certificate logs in to an account only if its user is listed for that account. An account without a file
+  accepts no certificate. Give each person their own account: the logs name the account, and only sshd's own log
+  (key id and serial) says which of the users of a shared account such as `deploy` logged in.
+- **From version 1 of this blueprint** the files listed roles, so anyone with a role could log in to any account
+  listing it. Version 2 refuses those files and changes nothing: put `porthmos-user:NAME` lines in every one,
+  then run it again. Certificates need the `porthmos-user:NAME` principal, so issue new ones first; they still
+  work on servers that have not been changed.
 - The step refuses if `TrustedUserCAKeys`, `AuthorizedPrincipalsFile` or `AuthorizedPrincipalsCommand` is set
   already, if sshd includes files from outside `sshd_config.d`, if AllowUsers, DenyUsers, a group rule or
   AuthenticationMethods is set, or if root cannot log in with a key.
@@ -166,7 +171,7 @@ line is there.
   asks sshd for its host key. If any of these fails, the previous files are restored.
 - **It cannot log in with a certificate**, because the CA's private key is not on the server. Do that yourself
   right after, and revert if it fails.
-- After changing a file under `/etc/porthmos/ssh-ca` (a new CA key, other roles), run it again.
+- After changing a file under `/etc/porthmos/ssh-ca` (a new CA key, other users), run it again.
 - Reverting removes the trust, including after later runs. It keeps `/etc/porthmos/ssh-ca`. Sessions already open
   stay open. There is no revocation list: a certificate works until it expires.
 

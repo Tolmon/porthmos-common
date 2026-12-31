@@ -43,7 +43,7 @@ fn signs_what_was_asked_and_nothing_more() {
 
     let cert = Certificate::from_openssh(&issued.certificate).unwrap();
     assert_eq!(cert.key_id(), "user:anna/laptop");
-    assert_eq!(cert.valid_principals(), ["porthmos-role:operator"]);
+    assert_eq!(cert.valid_principals(), ["porthmos-role:operator", "porthmos-user:anna"]);
     assert_eq!((cert.serial(), issued.serial), (1, 1));
     assert!(cert.extensions().is_empty() && cert.critical_options().is_empty());
     assert!((before - 300..=after - 300).contains(&cert.valid_after()));
