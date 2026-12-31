@@ -6,8 +6,10 @@ use crate::CaError;
 pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(8 * 3600);
 /// Longest lifetime the CA signs.
 pub const MAX_LIFETIME: Duration = Duration::from_secs(24 * 3600);
-/// Every principal is this followed by a role name. Servers list the ones they accept.
+/// A role principal is this followed by a role name.
 pub const ROLE_PREFIX: &str = "porthmos-role:";
+/// The user principal is this followed by the user's name. An account lists the users who may log in to it.
+pub const USER_PREFIX: &str = "porthmos-user:";
 
 /// What a session opened with the certificate may do beyond running commands. Default: nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -25,7 +27,7 @@ pub struct Extensions {
 pub struct Request<'a> {
     /// The device's public key, in OpenSSH one-line form.
     pub public_key: &'a str,
-    /// Who the certificate is for. The key id is `user:<user>/<device>`.
+    /// Who the certificate is for: the principal `porthmos-user:<user>` and the key id `user:<user>/<device>`.
     pub user: &'a str,
     /// The device holding the private key.
     pub device: &'a str,

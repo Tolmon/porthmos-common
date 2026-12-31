@@ -8,7 +8,7 @@ use std::{
 use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey, certificate, getrandom::SysRng, rand_core::UnwrapErr};
 use zeroize::Zeroizing;
 
-use crate::{CaError, ROLE_PREFIX, Request};
+use crate::{CaError, ROLE_PREFIX, Request, USER_PREFIX};
 
 /// Validity starts this long before signing, so a server with a slightly slow clock accepts it.
 const BACKDATE: Duration = Duration::from_secs(5 * 60);
@@ -113,6 +113,7 @@ impl CaKey {
         for role in request.roles {
             builder.valid_principal(format!("{ROLE_PREFIX}{role}"))?;
         }
+        builder.valid_principal(format!("{USER_PREFIX}{}", request.user))?;
         let allowed = request.extensions;
         for (wanted, name) in [
             (allowed.pty, "permit-pty"),
