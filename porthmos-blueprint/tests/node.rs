@@ -10,10 +10,15 @@ use porthmos_blueprint::{Blueprint, NODE, NODE_REMOVE, Step};
 const KEY: &str = "MCowBQYDK2VwAyEATmaQh9bUDCWVWseAmj/o7R0lMySIZVLspnTXEwD2l84=";
 
 const FAKES: &[(&str, &str)] = &[
-    ("curl", r#"while [ "$1" != -o ]; do shift; done; cp "$FAKE/release/${3##*/}" "$2""#),
+    (
+        "curl",
+        r#"while [ "$1" != -o ]; do shift; done
+case $3 in */download/v*) from=${3%/*}; from=old/${from##*/} ;; *) from=release ;; esac
+cp "$FAKE/$from/${3##*/}" "$2""#,
+    ),
     (
         "dpkg-query",
-        r#"[ -f "$FAKE/installed" ] || exit 1; case $2 in *Status*) printf installed ;; *) cat "$FAKE/installed" ;; esac"#,
+        r#"[ -f "$FAKE/installed" ] || exit 1; case $2 in *Status*Version*) printf 'installed '; cat "$FAKE/installed" ;; *Status*) printf installed ;; *) cat "$FAKE/installed" ;; esac"#,
     ),
     (
         "dpkg",
@@ -23,10 +28,23 @@ low=$(printf '%s\n' "$2" "$4" | sort -V | head -n 1)
 case $3 in ge) [ "$low" = "$4" ] ;; gt) [ "$low" = "$4" ] ;; esac"#,
     ),
     ("dpkg-deb", r#"case $3 in Package) echo porthmos-node ;; Version) cat "$2" ;; esac"#),
-    ("apt-get", r#"echo "$*" >> "$FAKE/apt""#),
+    // Installing a package sets the installed version. The new one migrates the database, and is broken or not.
+    (
+        "apt-get",
+        r#"echo "$*" >> "$FAKE/apt"
+for deb; do :; done
+[ -f "$deb" ] || exit 0
+case $deb in
+*/old/*) [ ! -f "$FAKE/old-fails" ] || exit 1; rm -f "$FAKE/down"; printf %s "$(cat "$deb")" > "$FAKE/installed" ;;
+*) [ ! -f "$FAKE/new-fails" ] || exit 1; printf %s "$(cat "$deb")" > "$FAKE/installed"
+   [ ! -d "$FAKE/db" ] || { echo migrated > "$FAKE/db/node.db"; echo new > "$FAKE/db/node.db-journal"; }
+   [ ! -f "$FAKE/broken" ] || echo porthmos-module-logs > "$FAKE/down" ;;
+esac"#,
+    ),
     (
         "systemctl",
-        r#"case $1 in
+        r#"echo "$*" >> "$FAKE/systemctl"
+case $1 in
 list-unit-files) echo "porthmos-module-logs.socket enabled enabled" ;;
 show) cat "$FAKE/restarts" 2>/dev/null || echo 0 ;;
 is-active) ! grep -qx "${3%.service}" "$FAKE/down" 2>/dev/null ;;
@@ -103,7 +121,28 @@ impl Server {
     }
 
     fn run(&self, script: &str) -> (bool, String) {
+        // The database and its copies are kept in the test's folder.
+        let script = script
+            .replace("/var/lib/porthmos-node.rollback", &self.dir.join("rollback").display().to_string())
+            .replace("/var/lib/porthmos-node", &self.dir.join("db").display().to_string());
         sh(&self.dir, &script.replace(KEY, &self.public))
+    }
+
+    /// The signed release `version` as its own download address serves it.
+    fn publish_old(&self, version: &str) {
+        self.publish(version, "node", "2999-01-01T00:00:00Z");
+        fs::create_dir_all(self.dir.join("old")).unwrap();
+        fs::rename(self.dir.join("release"), self.dir.join(format!("old/v{version}"))).unwrap();
+        fs::create_dir(self.dir.join("release")).unwrap();
+    }
+
+    fn read(&self, path: impl AsRef<Path>) -> String {
+        fs::read_to_string(self.dir.join(path)).unwrap_or_default()
+    }
+
+    /// The copies of the database still kept.
+    fn copies(&self) -> Vec<std::path::PathBuf> {
+        fs::read_dir(self.dir.join("rollback")).map_or(Vec::new(), |all| all.map(|copy| copy.unwrap().path()).collect())
     }
 
     fn installed(&self, version: &str) {
@@ -127,10 +166,125 @@ fn a_signed_release_is_installed_and_later_updated() {
     assert!(fs::read_to_string(server.dir.join("apt")).unwrap().contains("porthmos-node_arm64.deb"));
     server.installed("0.1.0");
     assert!(server.run(&server.step.check).0);
+    server.publish_old("0.1.0");
     server.publish("0.10.0", "node", "2999-01-01T00:00:00Z");
     assert!(!server.run(&server.step.check).0);
     let (done, said) = server.run(&server.step.action);
     assert!(done, "{said}");
+}
+
+/// Version 0.1.0 installed with its database, and 0.2.0 published.
+fn update(name: &str) -> Server {
+    let server = Server::new(name, "0.1.0");
+    server.publish_old("0.1.0");
+    server.publish("0.2.0", "node", "2999-01-01T00:00:00Z");
+    server.installed("0.1.0");
+    fs::create_dir(server.dir.join("db")).unwrap();
+    fs::write(server.dir.join("db/node.db"), "data\n").unwrap();
+    fs::set_permissions(server.dir.join("db/node.db"), fs::Permissions::from_mode(0o600)).unwrap();
+    server
+}
+
+#[test]
+fn a_broken_update_puts_back_the_version_and_database_from_before() {
+    let server = update("rollback");
+    fs::write(server.dir.join("broken"), "").unwrap();
+    let (done, said) = server.run(&server.step.action);
+    assert!(!done && said.contains("0.1.0-1 and its database are back"), "{said}");
+    assert_eq!(server.read("installed"), "0.1.0-1");
+    assert_eq!(server.read("db/node.db"), "data\n");
+    assert_eq!(fs::metadata(server.dir.join("db/node.db")).unwrap().permissions().mode() & 0o777, 0o600);
+    // The new version's journal would corrupt the restored database.
+    assert!(!server.dir.join("db/node.db-journal").exists());
+    assert!(server.copies().is_empty());
+    let calls = server.read("systemctl");
+    let at = |call: &str| calls.find(call).unwrap_or_else(|| panic!("no {call}: {calls}"));
+    assert!(at("mask --runtime") < at("unmask --runtime"));
+    // Only the way back may downgrade.
+    let apt = server.read("apt");
+    let downgrades: Vec<&str> = apt.lines().filter(|line| line.contains("--allow-downgrades")).collect();
+    assert!(downgrades.len() == 1 && downgrades[0].contains("/old/"), "{apt}");
+}
+
+#[test]
+fn a_good_update_keeps_the_new_database_and_no_copy() {
+    let server = update("update");
+    let (done, said) = server.run(&server.step.action);
+    assert!(done, "{said}");
+    assert_eq!(server.read("installed"), "0.2.0-1");
+    assert_eq!(server.read("db/node.db"), "migrated\n");
+    assert!(server.copies().is_empty());
+    assert!(!server.read("apt").contains("--allow-downgrades"));
+}
+
+#[test]
+fn a_package_apt_does_not_install_leaves_the_database_alone() {
+    let server = update("not-installed");
+    fs::write(server.dir.join("new-fails"), "").unwrap();
+    server.run(&server.step.action);
+    assert_eq!(server.read("installed"), "0.1.0-1");
+    assert_eq!(server.read("db/node.db"), "data\n");
+    assert!(server.copies().is_empty());
+    assert!(server.read("systemctl").contains("start porthmos-node"));
+    assert!(!server.read("apt").contains("--allow-downgrades"));
+}
+
+#[test]
+fn no_update_without_the_running_versions_package() {
+    // Not published at all, then changed after signing, then another release's signed files in its place.
+    let server = update("no-old");
+    fs::rename(server.dir.join("old/v0.1.0"), server.dir.join("old/gone")).unwrap();
+    server.refuses("could not be fetched and verified");
+
+    fs::rename(server.dir.join("old/gone"), server.dir.join("old/v0.1.0")).unwrap();
+    fs::write(server.dir.join("old/v0.1.0/porthmos-node_arm64.deb"), "0.1.0-1 \n").unwrap();
+    server.refuses("could not be fetched and verified");
+
+    server.publish_old("0.0.9");
+    fs::remove_dir_all(server.dir.join("old/v0.1.0")).unwrap();
+    fs::rename(server.dir.join("old/v0.0.9"), server.dir.join("old/v0.1.0")).unwrap();
+    server.publish("0.2.0", "node", "2999-01-01T00:00:00Z");
+    server.refuses("could not be fetched and verified");
+    assert!(!server.read("systemctl").contains("stop"));
+}
+
+#[test]
+fn the_copy_of_the_database_survives_a_way_back_that_fails() {
+    // The old package cannot be installed again: the newer database stays with the newer package.
+    let server = update("old-fails");
+    fs::write(server.dir.join("broken"), "").unwrap();
+    fs::write(server.dir.join("old-fails"), "").unwrap();
+    let (done, said) = server.run(&server.step.action);
+    assert!(!done && said.contains("could not be installed again"), "{said}");
+    assert_eq!(server.read("db/node.db"), "migrated\n");
+    let copy = server.copies().pop().unwrap();
+    assert!(said.contains(&copy.display().to_string()), "{said}");
+    assert_eq!(server.read(copy.join("node.db")), "data\n");
+    assert_eq!(fs::metadata(server.dir.join("rollback")).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(fs::metadata(copy.join("node.db")).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // A later run does not restore that old copy over what is there now.
+    fs::remove_file(server.dir.join("broken")).unwrap();
+    fs::write(server.dir.join("db/node.db"), "newer\n").unwrap();
+    server.publish_old("0.2.0");
+    server.publish("0.3.0", "node", "2999-01-01T00:00:00Z");
+    fs::write(server.dir.join("new-fails"), "").unwrap();
+    server.run(&server.step.action);
+    assert_eq!(server.read("db/node.db"), "newer\n");
+    assert_eq!(server.read(copy.join("node.db")), "data\n");
+
+    // The restore itself fails, as on a full disk: the copy is kept and the Node is not started.
+    let server = update("restore-fails");
+    fs::write(server.dir.join("broken"), "").unwrap();
+    fs::write(server.dir.join("bin/mv"), "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(server.dir.join("bin/mv"), fs::Permissions::from_mode(0o755)).unwrap();
+    let (done, said) = server.run(&server.step.action);
+    assert!(!done && said.contains("could not be restored"), "{said}");
+    assert_eq!(server.read(server.copies()[0].join("node.db")), "data\n");
+    // Present, never removed first.
+    assert_eq!(server.read("db/node.db"), "migrated\n");
+    let calls = server.read("systemctl");
+    assert!(!calls[calls.find("mask --runtime").unwrap()..].contains("\nstart porthmos-node"), "{calls}");
 }
 
 #[test]
