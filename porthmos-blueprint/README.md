@@ -28,8 +28,8 @@ is refused, by the same pattern matching as in a manifest repository, which cann
 
 ## Built-in blueprints
 
-The files below are in the crate as `DOCKER_HOST`, `CADDY`, `K3S_SERVER`, `K3S_AGENT` and `SSH_CA`; `BUILT_IN`
-lists all of them.
+The files below are in the crate as `DOCKER_HOST`, `CADDY`, `K3S_SERVER`, `K3S_AGENT`, `SSH_CA`, `NODE` and
+`NODE_REMOVE`; `BUILT_IN` lists all of them.
 
 ## Docker host
 
@@ -148,6 +148,29 @@ line is there.
 - After changing a file under `/etc/porthmos/ssh-ca` (a new CA key, other roles), run it again.
 - Reverting removes the trust, including after later runs. It keeps `/etc/porthmos/ssh-ca`. Sessions already open
   stay open. There is no revocation list: a certificate works until it expires.
+
+## Porthmos Node
+
+[`blueprints/node.toml`](blueprints/node.toml) installs the [Node](https://github.com/Tolmon/porthmos-node) on a
+Debian 13 or Ubuntu 26.04 server, x86_64 or arm64, from the package of its latest release. Running it again
+updates it.
+
+- The server itself verifies the release, so the commands that do it are in the plan: the Ed25519 signatures of
+  `latest.json` and `SHA256SUMS` against the key in the blueprint (the one Porthmos trusts for its own updates),
+  the manifest's expiry, the package's checksum, and that its name and version are those of the manifest. If any
+  of these fails, nothing of the Node is installed.
+- It never downgrades: a release older than the installed version is refused. To go back, install the older
+  package by hand, after checking what that release says about the Node's data.
+- The checks download the manifest and its signature, so they need HTTPS to github.com.
+- To connect to the Node, your account must be in the `porthmos` group; see the Node's README.
+- Caddy is not needed to install the Node. To publish routes, run the Caddy blueprint.
+
+[`blueprints/node-remove.toml`](blueprints/node-remove.toml) removes the package. It does not purge: the Node's
+database, keys and secrets (`/var/lib/porthmos-node`, `/var/lib/porthmos-node-key`) and module data
+(`/var/lib/porthmos-modules`) stay, and installing again picks them up. Delete them yourself if you want them gone.
+Caddy keeps serving the routes the Node published: they are in `/var/lib/porthmos-caddy/routes.caddy`, which the
+Caddyfile imports, and after the removal you edit them there (then `systemctl reload caddy`). Containers keep
+running; checks and notifications stop. Reverting the Caddy blueprint still removes that file.
 
 ## Running
 
