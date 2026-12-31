@@ -24,7 +24,15 @@ case $3 in ge) [ "$low" = "$4" ] ;; gt) [ "$low" = "$4" ] ;; esac"#,
     ),
     ("dpkg-deb", r#"case $3 in Package) echo porthmos-node ;; Version) cat "$2" ;; esac"#),
     ("apt-get", r#"echo "$*" >> "$FAKE/apt""#),
-    ("systemctl", "exit 0"),
+    (
+        "systemctl",
+        r#"case $1 in
+list-unit-files) echo "porthmos-module-logs.socket enabled enabled" ;;
+show) cat "$FAKE/restarts" 2>/dev/null || echo 0 ;;
+is-active) ! grep -qx "${3%.service}" "$FAKE/down" 2>/dev/null ;;
+esac"#,
+    ),
+    ("sleep", r#"[ ! -f "$FAKE/crashing" ] || echo 1 >> "$FAKE/restarts""#),
     ("uname", "echo 6.12.0-amd64"),
 ];
 
@@ -123,6 +131,26 @@ fn a_signed_release_is_installed_and_later_updated() {
     assert!(!server.run(&server.step.check).0);
     let (done, said) = server.run(&server.step.action);
     assert!(done, "{said}");
+}
+
+#[test]
+fn a_module_that_is_down_or_keeps_restarting_fails_the_step() {
+    let server = Server::new("health", "0.1.0");
+    server.installed("0.1.0");
+    assert!(server.run(&server.step.check).0);
+    let (healthy, said) = server.run(&server.step.verify);
+    assert!(healthy, "{said}");
+
+    fs::write(server.dir.join("down"), "porthmos-module-logs\n").unwrap();
+    assert!(!server.run(&server.step.check).0);
+    let (healthy, said) = server.run(&server.step.verify);
+    assert!(!healthy && said.contains("Not running: porthmos-module-logs.service"), "{said}");
+
+    // Up each time it is asked, but not the same process.
+    fs::remove_file(server.dir.join("down")).unwrap();
+    fs::write(server.dir.join("crashing"), "").unwrap();
+    let (healthy, said) = server.run(&server.step.verify);
+    assert!(!healthy && said.contains("keeps restarting"), "{said}");
 }
 
 #[test]
