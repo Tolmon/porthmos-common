@@ -164,7 +164,8 @@ line is there.
 - **Revoking a certificate**: add its serial (the CA's owner logs each one) to `revoked` and run the step again.
   sshd refuses it from the next login; a server not yet told refuses it when it expires, at most 24 hours later.
   The step builds `/etc/ssh/porthmos-revoked` with the server's `ssh-keygen`. That list only grows: removing a
-  serial from the input, or reverting, does not bring a certificate back. Open sessions stay open, and keys in
+  serial from the input, or reverting, does not bring a certificate back. If the file is replaced, by an older backup
+  say, running the step again adds the serials in `revoked` to it. Open sessions stay open, and keys in
   `authorized_keys` are not affected.
 - **Keep `/etc/ssh/porthmos-revoked`**: while sshd's settings name it and it is missing or damaged, sshd refuses
   every key login, the recovery key too.
