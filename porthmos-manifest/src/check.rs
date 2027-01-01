@@ -274,21 +274,21 @@ fn check_environment(
     let mut ports: BTreeMap<(&str, NonZeroU16), &str> = BTreeMap::new();
     for (name, app) in &env.apps {
         check_hosts(["apps", name], &app.hosts, errors);
-        match (&app.image, &app.build) {
-            (Some(image), None) => {
+        match &app.build {
+            None => {
                 let at = || source.at(&["apps", name, "image"]);
-                if image.contains("secret://") {
+                if app.image.contains("secret://") {
                     errors.add("manifest.secret_ref", at(), "references are allowed in env and files only");
-                } else if !is_image(image) || image.split('/').next() == Some(BUILT) {
-                    errors.add("manifest.value", at(), "not an image reference");
+                } else if !is_image(&app.image) || app.image.split('/').next() == Some(BUILT) {
+                    errors.add("manifest.value", at(), "not an image reference, and no build is given");
                 }
             }
-            (None, Some(build)) => {
+            Some(build) if app.image.is_empty() => {
                 if let Some((field, cause)) = wrong_build(build) {
                     errors.add("manifest.value", source.at(&["apps", name, "build", field]), cause);
                 }
             }
-            _ => errors.add("manifest.invalid", source.at(&["apps", name]), "exactly one of image and build"),
+            Some(_) => errors.add("manifest.invalid", source.at(&["apps", name]), "exactly one of image and build"),
         }
         for host in app.hosts.iter().collect::<BTreeSet<_>>() {
             for port in app.ports.iter().map(|port| port.host) {

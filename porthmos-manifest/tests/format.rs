@@ -217,7 +217,7 @@ fn an_app_is_an_image_or_a_build_of_one_commit() {
     for folder in ["../x", "/etc", "-x", "a b", "a#b"] {
         refused(&build(git, commit, folder), "manifest.value");
     }
-    refused("[apps.web]\nhosts = [\"web1\"]\n", "manifest.invalid");
+    refused("[apps.web]\nhosts = [\"web1\"]\n", "manifest.value");
     refused(&format!("{}image = \"nginx\"\n", build(git, commit, "")), "manifest.invalid");
     refused("[apps.web]\nhosts = [\"web1\"]\nimage = \"porthmos.invalid/shop/prod/web:1\"\n", "manifest.value");
 }

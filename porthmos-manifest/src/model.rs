@@ -89,9 +89,9 @@ pub struct Blueprint {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
-    /// The image to run. Exactly one of this and `build` is written.
+    /// The image to run; empty when `build` is written, which is then all that is.
     #[serde(default)]
-    pub image: Option<String>,
+    pub image: String,
     /// What the server builds the image from.
     #[serde(default)]
     pub build: Option<Build>,
