@@ -66,6 +66,14 @@ check || fail "not satisfied after revoking"
 login anna kept || fail "a certificate not revoked was refused"
 login root recovery || fail "the recovery key"
 
+echo "== a list that lost its serials, restored from an older backup or made empty, gets them again"
+ssh-keygen -kqf "$krl" /dev/null
+! check || fail "satisfied with a list that revokes nothing"
+run || fail "the step"
+check || fail "not satisfied after rebuilding"
+! login anna lost || fail "the revoked certificate logged in"
+login anna kept || fail "a certificate not revoked was refused"
+
 echo "== a serial stays revoked when the input loses it"
 rm "$i/revoked"
 ! check || fail "satisfied without the input it was built from"

@@ -2,7 +2,7 @@
 # The public keys and principals are read from /etc/porthmos/ssh-ca on the server; see the README.
 format = 1
 name = "ssh-ca"
-version = 3
+version = 4
 
 [[steps]]
 id = "ssh-ca-trust"
@@ -33,6 +33,8 @@ trusts() {
   diff -rq "$i/principals" "$d/principals" >/dev/null 2>&1 && recovery &&
   { { [ ! -e "$i/revoked" ] && [ ! -e "$d/revoked" ]; } || cmp -s "$i/revoked" "$d/revoked"; } &&
   ssh-keygen -Q -f "$r" "$i/recovery.pub" >/dev/null 2>&1 &&
+  # The list is the one the action wrote, not an older backup or an empty one without its serials.
+  sha256sum "$r" 2>/dev/null | cmp -s - "$d/krl.sha256" &&
   [ -z "$(find "$d" "$f" "$r" \( ! -user root -o -perm /022 \))" ] || exit 1
 for a in root $(ls -A "$d/principals"); do trusts "$a" || exit 1; done'''
 action = '''
@@ -169,6 +171,7 @@ install -m 644 "$old/krl" "$r.new" && sync "$r.new" && mv "$r.new" "$r" && sync 
 rm -rf "$d" && install -d -m 755 "$d" "$d/principals" && install -m 644 "$i/ca.pub" "$d/ca.pub" || fail "cannot write $d."
 for a in $accounts; do install -m 644 "$i/principals/$a" "$d/principals/$a" || fail "cannot write $d."; done
 [ ! -e "$i/revoked" ] || install -m 644 "$i/revoked" "$d/revoked" || fail "cannot write $d."
+sha256sum "$r" >"$d/krl.sha256" && chmod 644 "$d/krl.sha256" || fail "cannot write $d."
 printf '%s\n' "$conf" > "$f.new" && chmod 644 "$f.new" && mv "$f.new" "$f" || fail "cannot write $f."
 /usr/sbin/sshd -t || fail "sshd rejects the new configuration."
 for a in root $accounts; do trusts "$a" || fail "sshd does not use the new settings for $a."; done
