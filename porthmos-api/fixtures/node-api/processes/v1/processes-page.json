@@ -1,0 +1,1 @@
+{"type":"processes_page","at":1767225600000,"uid":1000,"processes":[{"pid":1,"uid":0,"user":"root","name":"systemd","command":"/sbin/init","cpu_percent":0.5,"memory_percent":0.25,"nice":0,"redacted":false},{"pid":42,"uid":4294967295,"name":"app","command":"app --token=[REDACTED:secret_value]","memory_percent":1.5,"nice":-5,"redacted":true}],"more":false,"truncated":false}
