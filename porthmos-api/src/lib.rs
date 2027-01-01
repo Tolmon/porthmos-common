@@ -4,6 +4,7 @@
 
 use std::ops::RangeInclusive;
 
+pub mod apps;
 pub mod checks;
 pub mod control;
 pub mod discovery;
