@@ -39,8 +39,27 @@ apply
 echo "== a second run changes nothing"
 for ((i = 0; i < steps; i++)); do run "$i" check || fail "$(step "$i" id) is not satisfied"; done
 
+echo "== the image is never replaced, and reverting keeps it for the disks made from it"
+image=$(echo /var/lib/porthmos-images/debian-13*.raw)
+qemu-img create -q -f qcow2 -b "$image" -F raw /var/lib/libvirt/images/overlay.qcow2
+cp --sparse=always "$image" /var/lib/libvirt/images/pinned.raw
+# As a machine booted straight from the file would.
+printf 'written' | dd of="$image" conv=notrunc status=none
+! run $((steps - 1)) action 2>/dev/null || fail "the image step replaced a changed image"
+[ "$(head -c 7 "$image")" = written ] || fail "a changed image was overwritten"
+cp --sparse=always /var/lib/libvirt/images/pinned.raw "$image"
+rm /var/lib/libvirt/images/pinned.raw
+run $((steps - 1)) reverse || fail "reverse of the image step"
+[ -f "$image" ] || fail "reverting removed the image under a disk made from it"
+qemu-img info --backing-chain /var/lib/libvirt/images/overlay.qcow2 >/dev/null || fail "the disk lost its image"
+! run $((steps - 1)) check || fail "the image step is still satisfied after its reverse"
+inode=$(stat -c %i "$image")
+run $((steps - 1)) action && run $((steps - 1)) check || fail "the kept image is not taken again"
+[ "$(stat -c %i "$image")" = "$inode" ] || fail "the kept image was replaced"
+rm /var/lib/libvirt/images/overlay.qcow2
+
 echo "== a guest boots from the image and gets an address on the default network"
-cp --sparse=always /var/lib/porthmos-images/debian-13.raw /var/lib/libvirt/images/check.raw
+cp --sparse=always "$image" /var/lib/libvirt/images/check.raw
 # The image sets up its network only when cloud-init finds a seed: an ISO labelled cidata.
 seed=$(mktemp -d)
 printf '#cloud-config\n' >"$seed/user-data"
@@ -92,4 +111,5 @@ done
 after=$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' | grep '^installed ' | sort)
 [ "$before" = "$after" ] || { diff <(echo "$before") <(echo "$after") || true; fail "the installed packages differ"; }
 ! ip link show virbr0 >/dev/null 2>&1 || fail "virbr0 is still there"
+[ -f "$image" ] || fail "reverting removed the image"
 echo "all vm-host checks passed"

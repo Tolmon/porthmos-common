@@ -22,6 +22,12 @@ fn the_repeated_parts_agree() {
         assert_eq!(pin.len(), "sum=".len() + 64);
         assert!(image.action.contains(pin), "{pin}");
     }
+    // The file is named for the build it holds, so that a newer pin never lands on an older image.
+    let build = image.action.split("/trixie/").nth(1).unwrap().split('/').next().unwrap();
+    let file = format!("debian-13-{build}.raw");
+    for line in [&image.check, &image.action, &image.verify] {
+        assert!(line.contains(&file), "{file}");
+    }
 }
 
 /// What the blueprint must never do. `usermod -aG`, `adduser <user> libvirt` and the disk tools would appear here.

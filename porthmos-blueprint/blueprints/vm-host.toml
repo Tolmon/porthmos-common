@@ -37,7 +37,7 @@ for u in $(getent group libvirt | cut -d: -f4 | tr , " "); do
   grep -qxF -- "$u" "$allowed" || gpasswd -d "$u" libvirt >/dev/null || exit 1
 done'
 hook="DPkg::Post-Invoke { \"[ ! -x $s ] || $s\"; };"
-install -d -m 755 /etc/porthmos "$d" /usr/local/sbin || exit 1
+install -d -m 755 /etc/porthmos "$d" || exit 1
 # Who was a member before stays one. Written once, so a later run does not bless what an upgrade added.
 if [ ! -e "$d/libvirt-group" ]; then
   getent group libvirt | cut -d: -f4 | tr , '\n' | sed '/^$/d' > "$d/libvirt-group" && chmod 644 "$d/libvirt-group" || exit 1
@@ -147,8 +147,8 @@ case $(dpkg --print-architecture) in
   arm64) sum=c2de383c4f82019fdd47fea27aca02356b416f15af30b12a894ca113b877da11 ;;
   *) echo 'Refusing: the image is pinned for x86_64 and arm64 only.' >&2; exit 1 ;;
 esac
-f=/var/lib/porthmos-images/debian-13.raw
-[ -f "$f" ] && [ ! -L "$f" ] && echo "$sum  $f" | sha256sum -c --status'''
+f=/var/lib/porthmos-images/debian-13-20261231-2709.raw
+[ -f /etc/porthmos/vm-host/image ] && [ -f "$f" ] && [ ! -L "$f" ] && echo "$sum  $f" | sha256sum -c --status'''
 action = '''
 case $(dpkg --print-architecture) in
   amd64) arch=amd64 down=a974d62fb00ccefba5bf134a63ada1702a2576fc5157c1ecf555ff1caac61801
@@ -158,6 +158,14 @@ case $(dpkg --print-architecture) in
   *) echo 'Refusing: the image is pinned for x86_64 and arm64 only.' >&2; exit 1 ;;
 esac
 d=/var/lib/porthmos-images
+f=$d/debian-13-20261231-2709.raw
+# Disks read from this file, so it is never written over. One that is there and right is taken as it is.
+took() { install -d -m 755 /etc/porthmos /etc/porthmos/vm-host && echo "$f" > /etc/porthmos/vm-host/image; }
+if [ -e "$f" ] || [ -L "$f" ]; then
+  [ ! -L "$f" ] && echo "$sum  $f" | sha256sum -c --status ||
+    { echo "Refusing: $f is not the pinned image and was not replaced; disks may read from it." >&2; exit 1; }
+  took; exit
+fi
 if ! command -v curl >/dev/null; then
   apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 curl ca-certificates || exit 1
 fi
@@ -169,8 +177,9 @@ curl -fsSL --proto '=https' --retry 3 -o "$q" "https://cloud.debian.org/images/c
 echo "$down  $q" | sha256sum -c --status || { echo 'Refusing: the download does not match its pinned checksum.' >&2; exit 1; }
 qemu-img convert -f qcow2 -O raw "$q" "$r" || exit 1
 echo "$sum  $r" | sha256sum -c --status || { echo 'Refusing: the converted image does not match its pinned checksum.' >&2; exit 1; }
-chmod 644 "$r" && mv "$r" "$d/debian-13.raw"'''
+chmod 644 "$r" && ln "$r" "$f" && took'''
 verify = '''
-qemu-img info -f raw /var/lib/porthmos-images/debian-13.raw >/dev/null'''
+qemu-img info -f raw /var/lib/porthmos-images/debian-13-20261231-2709.raw >/dev/null'''
 reverse = '''
-rm -f /var/lib/porthmos-images/debian-13.raw && { rmdir /var/lib/porthmos-images 2>/dev/null || true; }'''
+# The image stays: disks anywhere on the server may read from it, and it may no longer be downloadable.
+rm -f /etc/porthmos/vm-host/image'''

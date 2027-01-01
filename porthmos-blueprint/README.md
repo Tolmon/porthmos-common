@@ -65,7 +65,7 @@ Test it with `porthmos-harness --vm` in porthmos-access; a container has no syst
 [`blueprints/vm-host.toml`](blueprints/vm-host.toml) makes a Debian 13 or Ubuntu 26.04 server, x86_64 or arm64,
 able to run virtual machines. It installs libvirt and QEMU from the distribution's packages (without their
 recommended extras), starts libvirt's default NAT network (192.168.122.0/24) and keeps one cloud image, Debian 13
-of 2026-12-31, as `/var/lib/porthmos-images/debian-13.raw`. It creates no virtual machine, volume group or
+of 2026-12-31, as `/var/lib/porthmos-images/debian-13-20261231-2709.raw`. It creates no virtual machine, volume group or
 filesystem. Without `/dev/kvm` (many rented servers) it still installs, and machines run by slow emulation.
 
 - **libvirt is root.** Whoever can talk to `qemu:///system` can give a machine any disk of the server, and that
@@ -79,8 +79,11 @@ filesystem. Without `/dev/kvm` (many rented servers) it still installs, and mach
 - The image is downloaded from cloud.debian.org, compared with a pinned SHA-256, converted to raw and compared
   again. The raw file's checksum is the one of Debian's own `.raw` image. Debian removes old dated builds, so a
   pin can stop downloading until a newer version of the blueprint.
-- Reverting removes the image, undoes the network settings it changed and removes the packages it added (not
-  their configuration or `/var/lib/libvirt`). It refuses while any machine is defined.
+- Disks can be made from the image (`qemu-img create -b`), so it is never written over: a file of that name with
+  other content makes the step refuse, and a newer pin has a name of its own. Do not boot a machine straight from it.
+- Reverting undoes the network settings it changed and removes the packages it added (not their configuration or
+  `/var/lib/libvirt`), and refuses those while machines are defined or running. **It keeps the image**; delete it
+  yourself once no disk reads from it. `curl` and `ca-certificates`, if the image step had to install them, stay.
 
 Test it with `scripts/vm-host-vm.sh debian-13` or `ubuntu-26.04`.
 
