@@ -28,8 +28,8 @@ is refused, by the same pattern matching as in a manifest repository, which cann
 
 ## Built-in blueprints
 
-The files below are in the crate as `DOCKER_HOST`, `CADDY`, `K3S_SERVER`, `K3S_AGENT`, `ARGOCD`, `SSH_CA`,
-`NODE` and `NODE_REMOVE`; `BUILT_IN` lists all of them.
+The files below are in the crate as `DOCKER_HOST`, `CADDY`, `K3S_SERVER`, `K3S_AGENT`, `ARGOCD`, `VM_HOST`,
+`SSH_CA`, `NODE` and `NODE_REMOVE`; `BUILT_IN` lists all of them.
 
 ## Docker host
 
@@ -59,6 +59,30 @@ a user with passwordless sudo.
   unless this connection itself logged in with a key.
 
 Test it with `porthmos-harness --vm` in porthmos-access; a container has no systemd.
+
+## KVM host
+
+[`blueprints/vm-host.toml`](blueprints/vm-host.toml) makes a Debian 13 or Ubuntu 26.04 server, x86_64 or arm64,
+able to run virtual machines. It installs libvirt and QEMU from the distribution's packages (without their
+recommended extras), starts libvirt's default NAT network (192.168.122.0/24) and keeps one cloud image, Debian 13
+of 2026-12-31, as `/var/lib/porthmos-images/debian-13.raw`. It creates no virtual machine, volume group or
+filesystem. Without `/dev/kvm` (many rented servers) it still installs, and machines run by slow emulation.
+
+- **libvirt is root.** Whoever can talk to `qemu:///system` can give a machine any disk of the server, and that
+  includes every member of the `libvirt` group. libvirt's packages add all sudo users to that group, on Ubuntu
+  26.04 at install and on every upgrade. The first step removes them again after every `apt` run, through
+  `/etc/apt/apt.conf.d/90porthmos-libvirt-group`. Members from before the first run stay; they are listed in
+  `/etc/porthmos/vm-host/libvirt-group`. To add one later, add the name to that file too, or it is removed at
+  the next `apt` run. Use `sudo virsh` otherwise. A `dpkg -i` by hand does not run the hook.
+- Machines on the NAT network reach each other, the server's listening services and whatever the server reaches,
+  a cloud provider's metadata address included. It is not for machines you do not trust.
+- The image is downloaded from cloud.debian.org, compared with a pinned SHA-256, converted to raw and compared
+  again. The raw file's checksum is the one of Debian's own `.raw` image. Debian removes old dated builds, so a
+  pin can stop downloading until a newer version of the blueprint.
+- Reverting removes the image, undoes the network settings it changed and removes the packages it added (not
+  their configuration or `/var/lib/libvirt`). It refuses while any machine is defined.
+
+Test it with `scripts/vm-host-vm.sh debian-13` or `ubuntu-26.04`.
 
 ## Caddy
 

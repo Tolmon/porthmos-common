@@ -42,5 +42,8 @@ pub const NODE: &str = include_str!("../blueprints/node.toml");
 /// The `node-remove` blueprint: removes the Node and keeps its data and routes. See the README.
 pub const NODE_REMOVE: &str = include_str!("../blueprints/node-remove.toml");
 
+/// The `vm-host` blueprint: libvirt, QEMU, the default NAT network and one cloud image. See the README.
+pub const VM_HOST: &str = include_str!("../blueprints/vm-host.toml");
+
 /// Every blueprint that comes with this crate, in the order to offer them.
-pub const BUILT_IN: &[&str] = &[DOCKER_HOST, CADDY, K3S_SERVER, K3S_AGENT, ARGOCD, SSH_CA, NODE, NODE_REMOVE];
+pub const BUILT_IN: &[&str] = &[DOCKER_HOST, CADDY, K3S_SERVER, K3S_AGENT, ARGOCD, VM_HOST, SSH_CA, NODE, NODE_REMOVE];

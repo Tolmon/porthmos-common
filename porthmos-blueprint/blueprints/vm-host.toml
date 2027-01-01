@@ -1,0 +1,176 @@
+# Makes a Debian 13 or Ubuntu 26.04 server, x86_64 or arm64, able to run KVM virtual machines: libvirt and
+# QEMU from the distribution, libvirt's default NAT network and one pinned Debian 13 cloud image. It adds nobody
+# to the libvirt group, which is root on the server, and never creates a volume group or formats a disk.
+format = 1
+name = "vm-host"
+version = 1
+
+[[steps]]
+id = "libvirt-group"
+title = "Keep sudo users out of the libvirt group, which libvirt's packages add them to on install and upgrade"
+root = true
+check = '''
+d=/etc/porthmos/vm-host
+s=/usr/local/sbin/porthmos-libvirt-group
+h=/etc/apt/apt.conf.d/90porthmos-libvirt-group
+script='#!/bin/sh
+# Porthmos vm-host: members of the libvirt group are root on this server, and libvirt packages add every sudo
+# user when installed or upgraded. Only the accounts listed in this file stay, one a line.
+allowed=/etc/porthmos/vm-host/libvirt-group
+[ -f "$allowed" ] || exit 0
+for u in $(getent group libvirt | cut -d: -f4 | tr , " "); do
+  grep -qxF -- "$u" "$allowed" || gpasswd -d "$u" libvirt >/dev/null || exit 1
+done'
+hook="DPkg::Post-Invoke { \"[ ! -x $s ] || $s\"; };"
+[ -f "$d/libvirt-group" ] && [ -x "$s" ] && [ "$(cat "$s")" = "$script" ] && [ "$(cat "$h" 2>/dev/null)" = "$hook" ] || exit 1
+for u in $(getent group libvirt | cut -d: -f4 | tr , " "); do grep -qxF -- "$u" "$d/libvirt-group" || exit 1; done'''
+action = '''
+d=/etc/porthmos/vm-host
+s=/usr/local/sbin/porthmos-libvirt-group
+h=/etc/apt/apt.conf.d/90porthmos-libvirt-group
+script='#!/bin/sh
+# Porthmos vm-host: members of the libvirt group are root on this server, and libvirt packages add every sudo
+# user when installed or upgraded. Only the accounts listed in this file stay, one a line.
+allowed=/etc/porthmos/vm-host/libvirt-group
+[ -f "$allowed" ] || exit 0
+for u in $(getent group libvirt | cut -d: -f4 | tr , " "); do
+  grep -qxF -- "$u" "$allowed" || gpasswd -d "$u" libvirt >/dev/null || exit 1
+done'
+hook="DPkg::Post-Invoke { \"[ ! -x $s ] || $s\"; };"
+install -d -m 755 /etc/porthmos "$d" /usr/local/sbin || exit 1
+# Who was a member before stays one. Written once, so a later run does not bless what an upgrade added.
+if [ ! -e "$d/libvirt-group" ]; then
+  getent group libvirt | cut -d: -f4 | tr , '\n' | sed '/^$/d' > "$d/libvirt-group" && chmod 644 "$d/libvirt-group" || exit 1
+fi
+printf '%s\n' "$script" > "$s" && chmod 755 "$s" && printf '%s\n' "$hook" > "$h" && chmod 644 "$h" && "$s"'''
+verify = '''
+/usr/local/sbin/porthmos-libvirt-group'''
+reverse = '''
+rm -f /etc/apt/apt.conf.d/90porthmos-libvirt-group /usr/local/sbin/porthmos-libvirt-group /etc/porthmos/vm-host/libvirt-group &&
+  { rmdir /etc/porthmos/vm-host 2>/dev/null || true; }'''
+
+[[steps]]
+id = "libvirt-packages"
+title = "Install libvirt and QEMU from the distribution"
+root = true
+check = '''
+case $(dpkg --print-architecture) in
+  amd64) qemu=qemu-system-x86 ;;
+  arm64) qemu='qemu-system-arm qemu-efi-aarch64' ;;
+  *) echo 'Refusing: virtual machines are set up on x86_64 and arm64 only.' >&2; exit 1 ;;
+esac
+for p in $qemu qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base iptables; do
+  [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || exit 1
+done
+virsh -c qemu:///system list >/dev/null 2>&1'''
+action = '''
+case $(dpkg --print-architecture) in
+  amd64) qemu=qemu-system-x86 ;;
+  arm64) qemu='qemu-system-arm qemu-efi-aarch64' ;;
+  *) echo 'Refusing: virtual machines are set up on x86_64 and arm64 only.' >&2; exit 1 ;;
+esac
+pkgs="$qemu qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base iptables"
+rec=/etc/porthmos/vm-host/packages
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -o DPkg::Lock::Timeout=300 || exit 1
+# What this adds, written down first so that reverting removes exactly that, also after a failed install.
+list=$(apt-get install -s --no-remove --no-install-recommends $pkgs) || exit 1
+install -d -m 755 /etc/porthmos /etc/porthmos/vm-host || exit 1
+{ cat "$rec" 2>/dev/null; echo "$list" | awk '$1 == "Inst" && $3 !~ /^\[/ {print $2}'; } | sort -u > "$rec.new" &&
+  mv "$rec.new" "$rec" || exit 1
+apt-get install -y --no-remove --no-install-recommends -o DPkg::Lock::Timeout=300 $pkgs || exit 1
+systemctl enable --now libvirtd.service'''
+verify = '''
+virsh -c qemu:///system list >/dev/null'''
+reverse = '''
+rec=/etc/porthmos/vm-host/packages
+export DEBIAN_FRONTEND=noninteractive
+[ -s "$rec" ] || { echo 'Refusing: libvirt was installed before this blueprint ran; nothing was removed.' >&2; exit 1; }
+vms=$(virsh -c qemu:///system list --all --name) || { echo 'Refusing: cannot ask libvirt for its virtual machines.' >&2; exit 1; }
+[ -z "$vms" ] || { echo 'Refusing: virtual machines are defined on this server; remove them first.' >&2; exit 1; }
+here=
+for p in $(cat "$rec"); do
+  [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" != installed ] || here="$here $p"
+done
+if [ -n "$here" ]; then
+  gone=$(apt-get remove -s $here) || exit 1
+  for p in $(echo "$gone" | awk '$1 == "Remv" {print $2}'); do
+    grep -qxF -- "$p" "$rec" || { echo "Refusing: removing them would also remove $p." >&2; exit 1; }
+  done
+  # The bridge and its dnsmasq would otherwise stay until a reboot.
+  ! grep -qx libvirt-daemon-system "$rec" || virsh -c qemu:///system net-destroy default >/dev/null 2>&1 || true
+  apt-get remove -y -o DPkg::Lock::Timeout=300 $here || exit 1
+fi
+rm -f "$rec"'''
+
+[[steps]]
+id = "libvirt-network"
+title = "Start libvirt's default NAT network, now and at boot"
+root = true
+check = '''
+info=$(LC_ALL=C virsh -c qemu:///system net-info default 2>/dev/null) || exit 1
+echo "$info" | grep -qE '^Active: +yes' && echo "$info" | grep -qE '^Autostart: +yes' &&
+  virsh -c qemu:///system net-dumpxml default | grep -qF "<forward mode='nat'"'''
+action = '''
+rec=/etc/porthmos/vm-host/network
+v() { LC_ALL=C virsh -c qemu:///system "$@"; }
+if ! v net-info default >/dev/null 2>&1; then
+  v net-define /usr/share/libvirt/networks/default.xml >/dev/null || exit 1
+fi
+v net-dumpxml default | grep -qF "<forward mode='nat'" ||
+  { echo 'Refusing: a libvirt network named default exists and is not a NAT network; it was not changed.' >&2; exit 1; }
+install -d -m 755 /etc/porthmos /etc/porthmos/vm-host || exit 1
+if ! v net-info default | grep -qE '^Autostart: +yes'; then
+  v net-autostart default >/dev/null && echo autostart >> "$rec" || exit 1
+fi
+if ! v net-info default | grep -qE '^Active: +yes'; then
+  v net-start default >/dev/null && echo active >> "$rec" || exit 1
+fi'''
+verify = '''
+LC_ALL=C virsh -c qemu:///system net-info default | grep -qE '^Active: +yes'
+'''
+reverse = '''
+rec=/etc/porthmos/vm-host/network
+running=$(virsh -c qemu:///system list --name) || exit 1
+[ -z "$running" ] || { echo 'Refusing: virtual machines are running and would lose their network.' >&2; exit 1; }
+! grep -qx autostart "$rec" || virsh -c qemu:///system net-autostart default --disable >/dev/null || exit 1
+! grep -qx active "$rec" || virsh -c qemu:///system net-destroy default >/dev/null || exit 1
+rm -f "$rec"'''
+
+[[steps]]
+id = "vm-image"
+title = "Download the Debian 13 cloud image of 2026-12-31, verify its checksum and convert it to raw"
+root = true
+check = '''
+case $(dpkg --print-architecture) in
+  amd64) sum=fb986bd855147bbb9ab3eb94cba65f5d75228a48bd09a1790edd42da553236fd ;;
+  arm64) sum=c2de383c4f82019fdd47fea27aca02356b416f15af30b12a894ca113b877da11 ;;
+  *) echo 'Refusing: the image is pinned for x86_64 and arm64 only.' >&2; exit 1 ;;
+esac
+f=/var/lib/porthmos-images/debian-13.raw
+[ -f "$f" ] && [ ! -L "$f" ] && echo "$sum  $f" | sha256sum -c --status'''
+action = '''
+case $(dpkg --print-architecture) in
+  amd64) arch=amd64 down=a974d62fb00ccefba5bf134a63ada1702a2576fc5157c1ecf555ff1caac61801
+    sum=fb986bd855147bbb9ab3eb94cba65f5d75228a48bd09a1790edd42da553236fd ;;
+  arm64) arch=arm64 down=80fbc4af29090f14a5a9346695ac612649b0990ab44ce4e6951410b94d1593cc
+    sum=c2de383c4f82019fdd47fea27aca02356b416f15af30b12a894ca113b877da11 ;;
+  *) echo 'Refusing: the image is pinned for x86_64 and arm64 only.' >&2; exit 1 ;;
+esac
+d=/var/lib/porthmos-images
+if ! command -v curl >/dev/null; then
+  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 curl ca-certificates || exit 1
+fi
+install -d -m 755 "$d" || exit 1
+q=$(mktemp "$d/download.XXXXXX") && r=$(mktemp "$d/convert.XXXXXX") || exit 1
+trap 'rm -f "$q" "$r"' EXIT
+trap 'exit 1' HUP INT TERM
+curl -fsSL --proto '=https' --retry 3 -o "$q" "https://cloud.debian.org/images/cloud/trixie/20261231-2709/debian-13-genericcloud-$arch-20261231-2709.qcow2" || exit 1
+echo "$down  $q" | sha256sum -c --status || { echo 'Refusing: the download does not match its pinned checksum.' >&2; exit 1; }
+qemu-img convert -f qcow2 -O raw "$q" "$r" || exit 1
+echo "$sum  $r" | sha256sum -c --status || { echo 'Refusing: the converted image does not match its pinned checksum.' >&2; exit 1; }
+chmod 644 "$r" && mv "$r" "$d/debian-13.raw"'''
+verify = '''
+qemu-img info -f raw /var/lib/porthmos-images/debian-13.raw >/dev/null'''
+reverse = '''
+rm -f /var/lib/porthmos-images/debian-13.raw && { rmdir /var/lib/porthmos-images 2>/dev/null || true; }'''
