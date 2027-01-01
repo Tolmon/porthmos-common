@@ -4,7 +4,8 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use porthmos_api::{
-    API_VERSION, API_VERSIONS, Message, control, decode, discovery, encode, metrics, negotiate, secret, write,
+    API_VERSION, API_VERSIONS, Message, control, decode, discovery, encode, metrics, negotiate, processes, secret,
+    write,
 };
 use serde_json::Value;
 
@@ -55,6 +56,7 @@ fn each_invalid_message_is_refused_with_its_code() {
         assert_eq!(metrics::decode(&bytes).expect_err(&name).code, code, "{name}");
         assert_eq!(write::decode(&bytes).expect_err(&name).code, code, "{name}");
         assert_eq!(secret::decode(&bytes).expect_err(&name).code, code, "{name}");
+        assert_eq!(processes::decode(&bytes).expect_err(&name).code, code, "{name}");
     }
 }
 
@@ -316,4 +318,53 @@ fn a_secret_is_bounded_and_never_shown() {
     let number = set(&longest).replace(&format!("\"{value}\""), "987654321");
     let error = secret::decode(number.as_bytes()).unwrap_err();
     assert!(!format!("{error:?} {error}").contains("987654321"), "{error:?}");
+}
+
+#[test]
+fn every_processes_message_reads_and_writes_unchanged() {
+    let mut types = BTreeSet::new();
+    for version in API_VERSIONS {
+        for (name, bytes) in files(&format!("node-api/processes/v{version}")) {
+            let message = processes::decode(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            let written: Value = serde_json::from_slice(&processes::encode(&message).unwrap()).unwrap();
+            assert_eq!(written, wire, "{name}");
+            wire["added_later"] = Value::Bool(true);
+            assert_eq!(processes::decode(&serde_json::to_vec(&wire).unwrap()), Ok(message.clone()), "{name}");
+            types.insert(match message {
+                processes::Message::Processes { .. } => "processes",
+                processes::Message::ProcessesPage { .. } => "processes_page",
+            });
+        }
+    }
+    assert_eq!(types, BTreeSet::from(["processes", "processes_page"]));
+}
+
+#[test]
+fn a_process_list_is_bounded_in_count_text_and_size() {
+    use discovery::MAX_NAME_BYTES;
+    use processes::{MAX_COMMAND_BYTES, MAX_PROCESSES, Message, Process, decode, encode};
+    let page = |processes| Message::ProcessesPage {
+        at: 1,
+        uid: 1000,
+        processes,
+        more: false,
+        truncated: false,
+        problem: None,
+    };
+    let command = |command: String| Process { command, ..Process::default() };
+    assert!(encode(&page(vec![command("a".repeat(MAX_COMMAND_BYTES))])).is_ok());
+    for over in [
+        vec![Process::default(); MAX_PROCESSES + 1],
+        vec![command("a".repeat(MAX_COMMAND_BYTES + 1))],
+        vec![command("a\nb".into())],
+        vec![Process { name: "a".repeat(MAX_NAME_BYTES + 1), ..Process::default() }],
+        vec![Process { user: Some("a\u{1b}b".into()), ..Process::default() }],
+    ] {
+        assert!(encode(&page(over.clone())).is_err(), "{over:?}");
+        assert!(decode(&serde_json::to_vec(&page(over)).unwrap()).is_err());
+    }
+    // Too long for one message: the sender splits it into pages.
+    let long = vec![command("a".repeat(MAX_COMMAND_BYTES)); 40];
+    assert_eq!(encode(&page(long)).unwrap_err().code, "api.message_too_large");
 }

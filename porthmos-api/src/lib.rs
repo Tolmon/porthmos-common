@@ -10,6 +10,7 @@ pub mod control;
 pub mod discovery;
 pub mod logs;
 pub mod metrics;
+pub mod processes;
 pub mod secret;
 pub mod silence;
 pub mod write;
