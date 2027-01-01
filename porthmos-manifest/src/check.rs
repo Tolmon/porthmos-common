@@ -12,7 +12,7 @@ use toml_edit::Document;
 
 use crate::{
     FORMAT, MAX_FILE_BYTES,
-    model::{Apply, EnvFile, EnvValue, Environment, Manifest, Project, SecretRef, is_name, is_production},
+    model::{Apply, Build, EnvFile, EnvValue, Environment, Manifest, Project, SecretRef, is_name, is_production},
     read,
     secrets::{self, Lines},
 };
@@ -209,6 +209,31 @@ fn is_image(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(allowed) && text.split('@').skip(1).all(|part| part.starts_with("sha256:"))
 }
 
+/// The registry name a server gives what it built; no manifest may name one, so no app can run another's build.
+const BUILT: &str = "porthmos.invalid";
+
+/// The field of `build` that cannot be taken, and why. Nothing it lets through means anything else to Git, BuildKit
+/// or a shell; where the host resolves to is the builder's to limit.
+fn wrong_build(build: &Build) -> Option<(&'static str, &'static str)> {
+    let plain =
+        |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b));
+    let url = build.git.strip_prefix("https://").and_then(|rest| rest.split_once('/'));
+    let url_ok = url.is_some_and(|(host, path)| {
+        host.contains('.') && plain(host) && plain(path) && path.ends_with(".git") && !path.contains("..")
+    });
+    if build.git.len() > 400 || !url_ok {
+        return Some(("git", "a public repository, as https://host/path.git"));
+    }
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if !matches!(build.commit.len(), 40 | 64) || !build.commit.bytes().all(hex) {
+        return Some(("commit", "the full commit hash, not a branch or a tag"));
+    }
+    let folder_ok = |folder: &str| {
+        folder.len() <= 100 && plain(folder) && !folder.starts_with(['-', '/']) && !folder.contains("..")
+    };
+    (!build.folder.as_deref().is_none_or(folder_ok)).then_some(("folder", "a folder inside the repository"))
+}
+
 fn check_environment(
     root: &Path, source: &Source, (project, environment): (&str, &str), hosts: &BTreeSet<&str>, env: &EnvFile,
     errors: &mut Errors,
@@ -249,11 +274,21 @@ fn check_environment(
     let mut ports: BTreeMap<(&str, NonZeroU16), &str> = BTreeMap::new();
     for (name, app) in &env.apps {
         check_hosts(["apps", name], &app.hosts, errors);
-        if app.image.contains("secret://") {
-            let at = source.at(&["apps", name, "image"]);
-            errors.add("manifest.secret_ref", at, "references are allowed in env and files only");
-        } else if !is_image(&app.image) {
-            errors.add("manifest.value", source.at(&["apps", name, "image"]), "not an image reference");
+        match (&app.image, &app.build) {
+            (Some(image), None) => {
+                let at = || source.at(&["apps", name, "image"]);
+                if image.contains("secret://") {
+                    errors.add("manifest.secret_ref", at(), "references are allowed in env and files only");
+                } else if !is_image(image) || image.split('/').next() == Some(BUILT) {
+                    errors.add("manifest.value", at(), "not an image reference");
+                }
+            }
+            (None, Some(build)) => {
+                if let Some((field, cause)) = wrong_build(build) {
+                    errors.add("manifest.value", source.at(&["apps", name, "build", field]), cause);
+                }
+            }
+            _ => errors.add("manifest.invalid", source.at(&["apps", name]), "exactly one of image and build"),
         }
         for host in app.hosts.iter().collect::<BTreeSet<_>>() {
             for port in app.ports.iter().map(|port| port.host) {

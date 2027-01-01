@@ -19,7 +19,9 @@ mod secrets;
 
 use std::{io::Write, path::Path};
 
-pub use model::{App, Apply, Blueprint, Drift, EnvValue, Environment, Manifest, Plain, Port, Route, SecretRef, Tls};
+pub use model::{
+    App, Apply, Blueprint, Build, Drift, EnvValue, Environment, Manifest, Plain, Port, Route, SecretRef, Tls,
+};
 use porthmos_error::Error;
 pub use resources::{Certainty, Inventory, Kind, ManifestId, Owner, Relation, ResourceRef};
 pub use secrets::scan as credential_lines;

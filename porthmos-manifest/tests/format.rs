@@ -183,3 +183,41 @@ fn a_port_is_a_number_or_a_host_and_an_app_port() {
         assert_eq!(read(bad).unwrap_err()[0].code, "manifest.invalid", "{bad}");
     }
 }
+
+#[test]
+fn an_app_is_an_image_or_a_build_of_one_commit() {
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let build = |git: &str, commit: &str, folder: &str| {
+        let folder = if folder.is_empty() { String::new() } else { format!(", folder = \"{folder}\"") };
+        format!("[apps.web]\nhosts = [\"web1\"]\nbuild = {{ git = \"{git}\", commit = \"{commit}\"{folder} }}\n")
+    };
+    let git = "https://github.com/acme/shop.git";
+    for folder in ["", "web/app"] {
+        assert!(load(repo(&build(git, commit, folder)).path()).is_ok(), "{folder}");
+    }
+    let refused = |text: &str, code: &str| {
+        let errors = load(repo(text).path()).expect_err(text);
+        assert_eq!(codes(&errors), [code], "{text}");
+    };
+    for git in [
+        "http://github.com/a/b.git",
+        "git@github.com:a/b.git",
+        "https://github.com/a/b",
+        "https://localhost/a/b.git",
+        "https://u@github.com/a/b.git",
+        "https://github.com:1/a/b.git",
+        "https://github.com/a/b.git#main",
+        "https://github.com/a/../b.git",
+    ] {
+        refused(&build(git, commit, ""), "manifest.value");
+    }
+    for commit in ["main", "v1.2", "0123456", &commit.to_uppercase()] {
+        refused(&build(git, commit, ""), "manifest.value");
+    }
+    for folder in ["../x", "/etc", "-x", "a b", "a#b"] {
+        refused(&build(git, commit, folder), "manifest.value");
+    }
+    refused("[apps.web]\nhosts = [\"web1\"]\n", "manifest.invalid");
+    refused(&format!("{}image = \"nginx\"\n", build(git, commit, "")), "manifest.invalid");
+    refused("[apps.web]\nhosts = [\"web1\"]\nimage = \"porthmos.invalid/shop/prod/web:1\"\n", "manifest.value");
+}
