@@ -7,7 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 use porthmos_blueprint::{Blueprint, NODE, NODE_REMOVE, Step};
 
 /// The release key's base64, as the blueprint writes it behind the fixed header of an Ed25519 key.
-const KEY: &str = "MCowBQYDK2VwAyEATmaQh9bUDCWVWseAmj/o7R0lMySIZVLspnTXEwD2l84=";
+const KEY: &str = "MCowBQYDK2VwAyEA50nkrQ7SrAnDCNTWKyGm1z4Rl1p352kBmrprC6ix94o=";
 
 const FAKES: &[(&str, &str)] = &[
     (

@@ -4,7 +4,7 @@
 # the version that was running and its database are put back. The node-remove blueprint removes it.
 format = 1
 name = "node"
-version = 3
+version = 4
 
 [[steps]]
 id = "node-tools"
@@ -31,7 +31,7 @@ trap 'rm -rf "$t"' EXIT
 url=https://github.com/Tolmon/porthmos-node/releases/latest/download
 # The release key Porthmos trusts for its own updates. The text before it is the fixed header of an Ed25519 key.
 printf '%s\n' '-----BEGIN PUBLIC KEY-----' \
-  'MCowBQYDK2VwAyEATmaQh9bUDCWVWseAmj/o7R0lMySIZVLspnTXEwD2l84=' '-----END PUBLIC KEY-----' > "$t/key.pem"
+  'MCowBQYDK2VwAyEA50nkrQ7SrAnDCNTWKyGm1z4Rl1p352kBmrprC6ix94o=' '-----END PUBLIC KEY-----' > "$t/key.pem"
 get() { curl -fsSL --proto '=https' --retry 3 --max-time 600 -o "$t/$1" "$url/$1"; }
 # A file is used only after its signature is verified.
 signed() {
@@ -55,7 +55,7 @@ releases=https://github.com/Tolmon/porthmos-node/releases
 url=$releases/latest/download
 # The release key Porthmos trusts for its own updates. The text before it is the fixed header of an Ed25519 key.
 printf '%s\n' '-----BEGIN PUBLIC KEY-----' \
-  'MCowBQYDK2VwAyEATmaQh9bUDCWVWseAmj/o7R0lMySIZVLspnTXEwD2l84=' '-----END PUBLIC KEY-----' > "$t/key.pem"
+  'MCowBQYDK2VwAyEA50nkrQ7SrAnDCNTWKyGm1z4Rl1p352kBmrprC6ix94o=' '-----END PUBLIC KEY-----' > "$t/key.pem"
 get() { curl -fsSL --proto '=https' --retry 3 --max-time 600 -o "$t/$1" "$url/$1"; }
 # A file is used only after its signature is verified.
 signed() {
