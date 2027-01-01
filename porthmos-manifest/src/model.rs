@@ -89,8 +89,12 @@ pub struct Blueprint {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
-    /// The image to run.
+    /// The image to run; empty when `build` is written, which is then all that is.
+    #[serde(default)]
     pub image: String,
+    /// What the server builds the image from.
+    #[serde(default)]
+    pub build: Option<Build>,
     /// Hosts it runs on.
     pub hosts: Vec<String>,
     /// Ports it takes on each of those hosts.
@@ -102,6 +106,20 @@ pub struct App {
     /// Secrets delivered as files, by file name. Every value is a secret reference.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+}
+
+/// A Dockerfile in a public Git repository, at one commit. It pins the source, not the image: what the Dockerfile
+/// fetches is whatever is there on the day.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Build {
+    /// `https://host/path.git`
+    pub git: String,
+    /// The full commit hash; a branch or a tag can move.
+    pub commit: String,
+    /// The folder that holds the `Dockerfile`, if not the repository's own.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 /// A port of an app: `8080`, or `"8080:80"` when the app listens on another number than the host's.

@@ -50,6 +50,10 @@ image = "ghcr.io/acme/shop:1.4.2"
 hosts = ["web1"]
 ports = [8080, "9000:80"]               # "host:app"; two apps cannot take the same host port on a host
 
+[apps.worker]                           # built on the server from a Dockerfile, in place of `image`
+build = { git = "https://github.com/acme/shop.git", commit = "0123456789abcdef0123456789abcdef01234567", folder = "worker" }
+hosts = ["web1"]
+
 [apps.web.env]
 LOG_LEVEL = "info"
 DATABASE_URL = "secret://shop/prod/database-url"
@@ -63,6 +67,11 @@ app = "web"                             # an app of the same environment
 port = 8080
 tls = "auto"                            # "auto" (default) or "off"
 ```
+
+An app has an `image` or a `build`, never both. `build` names a public Git repository over HTTPS, the full commit
+(a branch or a tag is refused) and optionally the folder that holds the `Dockerfile`. It pins the source, not the
+image: `FROM`, `apt` or `npm` fetch what is there on the day. Names under `porthmos.invalid` are the server's own
+and refused in `image`.
 
 ## Secrets
 
